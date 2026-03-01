@@ -1,0 +1,17 @@
+{
+  "name": "spatial-protocol",
+  "version": "1.0.0",
+  "description": "Decentralized spatial economy on BSV. Physical devices earn money by proving things happened at verified locations.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@serialport/parser-readline": "^13.0.0",
+    "serialport": "^13.0.0"
+  }
+}

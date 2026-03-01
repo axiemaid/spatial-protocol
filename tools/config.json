@@ -1,0 +1,10 @@
+{
+  "serialPort": "/dev/cu.usbserial-2120",
+  "baudRate": 115200,
+  "network": "mainnet",
+  "dryRun": true,
+  "nodes": {
+    "00:70:07:0E:6D:14": { "name": "sensor-1", "role": "sensor" },
+    "00:70:07:0D:73:18": { "name": "gateway", "role": "gateway" }
+  }
+}
