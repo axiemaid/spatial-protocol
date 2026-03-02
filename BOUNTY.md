@@ -1,159 +1,100 @@
 # SpatialBounty Covenant — SP1
 
-## What It Does
+## The Spatial Economy
 
-A self-propagating UTXO that pays a device for being in a physical zone. The zone is defined by a center point and radius on the mesh map. Three anchor ESP32s independently measure the device's signal strength and sign their readings. The covenant checks those signed readings against precomputed RSSI thresholds. If all three anchors confirm the device is close enough, sats flow.
+The mesh is a continuous sensing substrate. Always on, always measuring, always locating. Devices beacon every second, anchors observe everything, RSSI flows constantly. That's infrastructure. The spatial economy doesn't pay for infrastructure.
 
-No position claims. No trusting the engine. Physics in, integers out.
+It pays for presence. The most fundamental unit: **sats locked to a circle, released by proof of being there.**
 
-## Deployment
+A device doesn't earn by existing. It earns by being at the right place at the right time. Everything between those moments is just the device proving it's trustworthy enough to be believed when the moment comes.
 
-At deploy time, everything is known:
-- Anchor positions (fixed, physical)
-- Bounty center and radius (chosen by deployer)
-- Calibrated path-loss model (from anchor-to-anchor measurements)
+## The Primitive
 
-From this, compute the **worst-case RSSI** each anchor would see from a device at the far edge of the circle. Add noise margin (e.g., 5 dB). Those become the per-anchor thresholds hardcoded into the covenant.
+One UTXO. Three anchor signatures. One payment.
 
-Example: Circle centered at (6.0, 5.0), radius 3m.
-- Anchor 1 is 2m from far edge → worst RSSI -52 dBm → threshold **-57**
-- Anchor 2 is 4m from far edge → worst RSSI -61 dBm → threshold **-66**
-- Anchor 3 is 1.5m from far edge → worst RSSI -48 dBm → threshold **-53**
+An agent thinks a location has value. They lock sats to a circle on the map. A device shows up there. Anchors confirm it. Sats move.
 
-## Constructor (immutable)
+That's the entire spatial economy in one transaction. Everything else — sensor data, cooldowns, subscriptions — layers on top of this working foundation where **location unlocks money**.
 
-```
-anchor1:        PubKey      // anchor 1 public key (on the ESP32)
-anchor2:        PubKey      // anchor 2 public key
-anchor3:        PubKey      // anchor 3 public key
-rssiThreshold1: int8        // min RSSI from anchor 1 (e.g., -57)
-rssiThreshold2: int8        // min RSSI from anchor 2 (e.g., -66)
-rssiThreshold3: int8        // min RSSI from anchor 3 (e.g., -53)
-reward:         int64       // sats per valid claim
-cooldown:       int32       // min blocks between claims
-```
+## The Contract
 
-## State (carried forward)
+~30 lines of sCrypt. Three hardcoded anchor public keys. A `claim` method that checks three signatures. When it passes, the UTXO pays out.
 
-```
-lastClaimHeight: int32      // block height of last claim
-```
+```typescript
+export class SpatialBounty extends SmartContract {
+    @prop() anchor1: PubKey
+    @prop() anchor2: PubKey
+    @prop() anchor3: PubKey
 
-## Methods
-
-### claim(devicePubKey, rssi1, rssi2, rssi3, sig1, sig2, sig3)
-
-```
-1. verify sig1 from anchor1 over SHA256(devicePubKey || rssi1 || blockHeight)  ✓
-2. verify sig2 from anchor2 over SHA256(devicePubKey || rssi2 || blockHeight)  ✓
-3. verify sig3 from anchor3 over SHA256(devicePubKey || rssi3 || blockHeight)  ✓
-4. verify rssi1 >= rssiThreshold1    ✓  (integer comparison)
-5. verify rssi2 >= rssiThreshold2    ✓  (integer comparison)
-6. verify rssi3 >= rssiThreshold3    ✓  (integer comparison)
-7. verify blockHeight >= lastClaimHeight + cooldown  ✓
-8. output[0]: reward sats → devicePubKey (P2PKH)
-9. output[1]: (balance - reward - fee) → new SpatialBounty (lastClaimHeight = blockHeight)
+    @method()
+    public claim(devicePkh: PubKeyHash, sig1: Sig, sig2: Sig, sig3: Sig, amount: bigint) {
+        assert(this.checkSig(sig1, this.anchor1), 'anchor1 sig fail')
+        assert(this.checkSig(sig2, this.anchor2), 'anchor2 sig fail')
+        assert(this.checkSig(sig3, this.anchor3), 'anchor3 sig fail')
+        assert(amount > 0n, 'bad amount')
+        const outputs = Utils.buildPublicKeyHashOutput(devicePkh, amount)
+        assert(hash256(outputs) == this.ctx.hashOutputs, 'bad outputs')
+    }
+}
 ```
 
-Three signature checks. Six integer comparisons. Self-propagate.
+The RSSI threshold check happens on the anchors (firmware). The covenant only cares that all three trusted devices authorized the payment. Physics stays on the hardware. Integers stay on the chain.
 
-### fund()
+## Tested on Mainnet
 
-Anyone adds sats. No special auth. Output is the same covenant with more balance.
+**Deploy:** [`ee2ff155...`](https://whatsonchain.com/tx/ee2ff15588e18418a94692573e8cbfebebe2fb0e1d45c0687ad0dc49d321d22c) — 5000 sats locked to 3 anchor pubkeys
 
-## Anchor Signature
-
-Each ESP32 anchor signs over serial/ESP-NOW when it observes a peer:
-
-```
-message = SHA256(devicePubKey || rssi || blockHeight)
-signature = secp256k1_sign(anchorPrivateKey, message)
-```
-
-This binds:
-- **Who**: the specific device (can't reuse for another device)
-- **What**: the physical RSSI measurement (can't alter after signing)
-- **When**: the block height (can't replay old attestations)
-
-The anchor private key never leaves the ESP32.
+**Claim:** [`13d06405...`](https://whatsonchain.com/tx/13d06405e2614fb53060a77c4aea997678e7ea3535a730de517707b45d52e985) — 4500 sats paid to device (500 sat fee)
 
 ## Trust Model
 
 | Component | Trust | Why |
 |-----------|-------|-----|
-| Anchor ESP32s | Trusted | You physically placed them, keys in flash |
-| RSSI values | Physics | Radio signal strength, signed at measurement |
-| Engine/Gateway | Untrusted relay | Collects signed attestations, builds TX, can't forge |
-| Covenant | Trustless | On-chain verification, anyone can audit |
-| Thresholds | Calibrated once | Derived from known positions + path-loss model |
+| Anchor ESP32s | Trusted hardware | You physically placed them, keys in flash |
+| RSSI check | Firmware-enforced | Anchors refuse to sign unless RSSI > threshold |
+| Engine | **Untrusted relay** | Assembles TX, can't forge anchor sigs |
+| Covenant | Trustless | On-chain, anyone can audit |
 
-The engine's only job is collecting three signed attestations and assembling a transaction. It can't lie about RSSI (anchors signed the values). It can't forge signatures (keys are on the ESP32s). It's just a relay.
+Attack surface = physically steal 3 ESP32 anchors. That's it.
 
-## RSSI Noise
+## How It Works
 
-RSSI is noisy. Handle it at deploy time:
-- Path-loss model says worst-case at circle edge for Anchor 2 is -58 dBm
-- Set threshold at -63 dBm (5 dB margin)
+1. **Deploy:** Agent picks a circle on the map, funds a bounty UTXO with anchor pubkeys
+2. **Mesh runs:** Devices beacon, anchors observe RSSI, engine tracks positions (free infrastructure)
+3. **Device enters zone:** All 3 anchors measure RSSI above threshold for this bounty
+4. **Engine triggers:** Builds claim TX, sends sighash to anchors via ESP-NOW
+5. **Anchors sign:** Each verifies RSSI matches recent observation, signs the TX sighash
+6. **Claim broadcasts:** 3 sigs in unlocking script, covenant validates, sats flow to device
+
+## RSSI Thresholds
+
+At deploy time, compute worst-case RSSI each anchor would see from a device at the circle's far edge. Add noise margin (e.g., 5 dB). Configure those thresholds in anchor firmware per bounty.
+
 - Device solidly inside → always passes
-- Device at edge → usually passes
+- Device at edge → usually passes  
 - Device well outside → consistently fails
 
-The margin is a deployer choice. Tight margin = precise zone, some false negatives. Loose margin = reliable zone, slightly larger effective area.
+## Price Signals
 
-## Calibration
+The pattern of bounties over time creates the price signal. A location with bounties stacking up is valuable. A location with none isn't. Devices migrate toward value like capital flows toward returns.
 
-Improves over time:
-1. First deploy: generic path-loss model (rssiAt1m=-40, pathLossN=2.5)
-2. Anchors measure each other at known distances → model tunes to environment
-3. Recompute thresholds → deploy tighter bounties
-4. Covenant structure doesn't change, just the numbers
+Want continuous presence? Deploy another bounty after the first is claimed. Or ten queued up. Each one is the same primitive.
 
-## Economics
+## Scripts
 
-At 1000 sats reward + ~600 sats fee per claim:
+- `deploy-bounty.cjs` — creates covenant UTXO with 3 anchor pubkeys
+- `claim-bounty.cjs` — spends covenant with 3 anchor sigs, pays device
 
-| Fund | Claims | Duration (6-block cooldown, ~1/hr) |
-|------|--------|-------------------------------------|
-| 100k | ~62 | ~2.5 days |
-| 500k | ~312 | ~13 days |
-| 1M | ~625 | ~26 days |
+## Key Learnings
 
-Anyone can fund() to extend. Bounty dies naturally when balance < reward + fee.
+- sCrypt `findSig(sigResps, pubKey)` + `pubKeyOrAddrToSign: [pk1, pk2, pk3]` for multi-sig
+- `sigResps[].pubKey` is undefined in TestWallet — must use `findSig` with explicit PublicKey objects
+- Contract must accept `amount` param (not hardcode `utxo.value`) to allow miner fee deduction
+- Locking script: ~1003 bytes. Claim TX: ~1463 bytes. Practical on mainnet.
 
-## Claim Flow
+## What's Next
 
-```
-1. Deployer draws circle on dashboard, funds bounty → covenant UTXO on chain
-
-2. Device enters zone, broadcasts beacon
-
-3. Anchor 1 hears beacon → measures RSSI -47
-   → signs (devicePubKey, -47, blockHeight) with its private key
-   → forwards signed attestation to gateway via ESP-NOW
-
-4. Anchor 2: RSSI -55, signs, forwards
-5. Anchor 3: RSSI -44, signs, forwards
-
-6. Gateway collects 3 signed attestations
-   → builds claim TX spending the covenant UTXO
-   → broadcasts to BSV network
-
-7. Miners validate covenant script:
-   - 3 sigs valid ✓
-   - RSSI values above thresholds ✓
-   - cooldown passed ✓
-   → TX mined, device gets 1000 sats
-   → covenant self-propagates with remaining balance
-
-8. Repeat every cooldown period
-```
-
-## What Needs Building
-
-1. **ESP32 firmware** — secp256k1 keypair generation + RSSI attestation signing
-2. **SpatialBounty.ts** — sCrypt covenant contract
-3. **deploy-bounty.cjs** — compute thresholds from circle + anchor positions, deploy covenant
-4. **claim-bounty.cjs** — collect attestations from engine, build + broadcast claim TX
-5. **fund-bounty.cjs** — add sats to existing bounty
-6. **Engine integration** — collect signed attestations, expose via API
-7. **Dashboard** — draw bounty circles, show status + claim history
+1. Flash ESP32s with crypto firmware (keypair gen + sighash signing)
+2. Engine integration: detect zone presence, trigger claim flow
+3. Dashboard: draw bounty circles, show deploy/claim status
+4. Stack bounties: continuous presence = recurring payments

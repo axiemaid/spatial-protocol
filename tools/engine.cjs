@@ -171,6 +171,92 @@ class Node {
 
 const nodes = new Map();  // nodeId → Node
 
+// =====================================================
+//  Signing infrastructure
+// =====================================================
+
+// Node public keys (learned from attestation packets)
+const nodePubKeys = new Map();  // nodeId → hex pubkey string
+
+// Pending sign requests: requestId → { resolve, reject, responses: Map<nodeId, signResp>, timer }
+const pendingSignRequests = new Map();
+let nextSignRequestId = 1;
+
+// Serial port reference (set in run())
+let serialPort = null;
+
+// Send a SIGN command to the mesh and collect responses from specified anchors
+// Returns: { anchorId: { accepted, rssi, signature, pubKey } }
+function requestSignatures(targetNodeId, rssiThreshold, sighash, anchorIds, timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    if (!serialPort) return reject(new Error('Serial not connected'));
+
+    const reqId = nextSignRequestId++ % 256;
+    const needed = new Set(anchorIds);
+    const responses = new Map();
+
+    const timer = setTimeout(() => {
+      pendingSignRequests.delete(reqId);
+      // Resolve with whatever we have (may be incomplete)
+      resolve(Object.fromEntries(responses));
+    }, timeoutMs);
+
+    pendingSignRequests.set(reqId, {
+      needed,
+      responses,
+      timer,
+      resolve: (resp) => {
+        clearTimeout(timer);
+        pendingSignRequests.delete(reqId);
+        resolve(resp);
+      }
+    });
+
+    // Send SIGN command to gateway serial
+    const cmd = `SIGN ${reqId} ${targetNodeId} ${rssiThreshold} ${sighash}\n`;
+    serialPort.write(cmd);
+  });
+}
+
+// Handle a signResp from serial
+function handleSignResponse(resp) {
+  // Always learn pubkeys from sign responses
+  if (resp.pub && resp.node !== undefined) {
+    nodePubKeys.set(resp.node, resp.pub);
+  }
+
+  const reqId = resp.reqId;
+  const pending = pendingSignRequests.get(reqId);
+  if (!pending) return;  // No pending request for this ID
+
+  pending.responses.set(resp.node, {
+    accepted: resp.accepted === 1,
+    rssi: resp.rssi,
+    signature: resp.sig,
+    pubKey: resp.pub,
+  });
+
+  // Check if we have all needed responses
+  let allDone = true;
+  for (const id of pending.needed) {
+    if (!pending.responses.has(id)) { allDone = false; break; }
+  }
+
+  if (allDone) {
+    pending.resolve(Object.fromEntries(pending.responses));
+  }
+}
+
+// Handle attestation packet (extract pubkeys)
+function handleAttestation(att) {
+  if (att.obsPub && att.observer !== undefined) {
+    nodePubKeys.set(att.observer, att.obsPub);
+  }
+  if (att.devPub && att.from !== undefined) {
+    nodePubKeys.set(att.from, att.devPub);
+  }
+}
+
 // Path loss model parameters (calibrate these!)
 let rssiAt1m = -40;     // RSSI at 1 meter
 let pathLossN = 2.5;     // Path loss exponent
@@ -581,9 +667,45 @@ refresh();
 
 function startWeb() {
   const server = http.createServer((req, res) => {
+    const headers = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' };
+
     if (req.url === '/api/state') {
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+      res.writeHead(200, headers);
       res.end(JSON.stringify(getState()));
+    } else if (req.url === '/api/discover' && req.method === 'POST') {
+      requestSignatures(255, -128, '0'.repeat(64), [1,2,3,4,5], 6000)
+        .then(() => {
+          res.writeHead(200, headers);
+          res.end(JSON.stringify(Object.fromEntries(nodePubKeys)));
+        })
+        .catch(err => {
+          res.writeHead(500, headers);
+          res.end(JSON.stringify({ error: err.message }));
+        });
+    } else if (req.url === '/api/pubkeys') {
+      res.writeHead(200, headers);
+      res.end(JSON.stringify(Object.fromEntries(nodePubKeys)));
+    } else if (req.url === '/api/sign' && req.method === 'POST') {
+      // POST /api/sign { targetNodeId, rssiThreshold, sighash, anchorIds, timeoutMs? }
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', async () => {
+        try {
+          const params = JSON.parse(body);
+          const result = await requestSignatures(
+            params.targetNodeId,
+            params.rssiThreshold,
+            params.sighash,
+            params.anchorIds || [1, 2, 3],
+            params.timeoutMs || 5000
+          );
+          res.writeHead(200, headers);
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.writeHead(500, headers);
+          res.end(JSON.stringify({ error: err.message }));
+        }
+      });
     } else {
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end(getHTML());
@@ -634,6 +756,7 @@ async function run() {
   const { ReadlineParser } = require('@serialport/parser-readline');
 
   const port = new SerialPort({ path: SERIAL_PORT, baudRate: 115200 });
+  serialPort = port;  // Store reference for sign requests
   const parser = port.pipe(new ReadlineParser({ delimiter: '\n' }));
 
   port.on('open', () => console.log('  Serial: connected'));
@@ -656,6 +779,15 @@ async function run() {
         if (observationCount % 10 === 0) {
           updateAll();
         }
+      } else if (data.att) {
+        // Attestation — extract pubkeys
+        handleAttestation(data.att);
+      } else if (data.pubkey) {
+        // Pubkey announcement from gateway (first discovery)
+        nodePubKeys.set(data.pubkey.node, data.pubkey.pub);
+      } else if (data.signResp) {
+        // Sign response — route to pending request
+        handleSignResponse(data.signResp);
       } else if (data.ready !== undefined) {
         console.log(`  Node #${data.ready} connected`);
       }

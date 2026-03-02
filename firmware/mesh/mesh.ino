@@ -72,6 +72,26 @@ struct __attribute__((packed)) AttestPacket {
   uint8_t observerPubKey[33]; // observer's compressed pubkey
 };
 
+// TX signing request — engine asks anchors to sign a sighash
+struct __attribute__((packed)) SignReqPacket {
+  uint8_t magic;          // 'S'
+  uint8_t requestId;      // unique ID to match request/response
+  uint8_t targetNodeId;   // which device must be in zone
+  int8_t rssiThreshold;   // minimum RSSI to agree to sign
+  uint8_t sighash[32];    // TX sighash to sign
+};
+
+// TX signing response — anchor responds with signature or rejection
+struct __attribute__((packed)) SignRespPacket {
+  uint8_t magic;          // 'R'
+  uint8_t requestId;      // matches the request
+  uint8_t nodeId;         // which anchor is responding
+  uint8_t accepted;       // 1 = signed, 0 = rejected (RSSI too low)
+  int8_t measuredRssi;    // actual RSSI at time of decision
+  uint8_t signature[64];  // r,s (only valid if accepted=1)
+  uint8_t pubKey[33];     // anchor's public key
+};
+
 // =====================================================
 //  Crypto state
 // =====================================================
@@ -93,13 +113,18 @@ uint8_t broadcastMAC[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 uint16_t beaconSeq = 0;
 unsigned long lastBeaconTime = 0;
 
+// Serial output mutex — prevents garbled JSON from concurrent prints
+portMUX_TYPE serialMux = portMUX_INITIALIZER_UNLOCKED;
+
 esp_now_peer_info_t bcastPeer;
 esp_now_peer_info_t gwPeer;
 
-// Cache of peer public keys (by node ID)
+// Cache of peer public keys and latest RSSI (by node ID)
 #define MAX_NODES 16
 uint8_t peerPubKeys[MAX_NODES][33];
 bool peerPubKeyKnown[MAX_NODES];
+int8_t peerLastRssi[MAX_NODES];       // latest RSSI reading
+uint32_t peerLastSeen[MAX_NODES];     // millis() of last beacon
 
 // =====================================================
 //  Crypto functions
@@ -191,13 +216,25 @@ void buildAttestHash(const uint8_t devicePubKey[33], int8_t rssi, uint32_t times
 }
 
 // =====================================================
-//  Hex helper
+//  Hex + serial helpers
 // =====================================================
 
 void printHex(const uint8_t *data, size_t len) {
   for (size_t i = 0; i < len; i++) {
     Serial.printf("%02x", data[i]);
   }
+}
+
+// Build a hex string into a buffer
+void hexToStr(char *out, const uint8_t *data, size_t len) {
+  for (size_t i = 0; i < len; i++) {
+    sprintf(out + i * 2, "%02x", data[i]);
+  }
+}
+
+// Single-call serial print (no mutex — ESP-NOW callbacks can't use spinlocks)
+void serialPrintAtomic(const char *str) {
+  Serial.println(str);
 }
 
 // =====================================================
@@ -214,10 +251,22 @@ void onDataRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
     int8_t rssi = info->rx_ctrl->rssi;
     uint32_t now = millis();
 
-    // Cache the sender's public key
+    // Cache the sender's public key and RSSI
     if (b->nodeId < MAX_NODES) {
+      bool isNew = !peerPubKeyKnown[b->nodeId];
       memcpy(peerPubKeys[b->nodeId], b->pubKeyCompressed, 33);
       peerPubKeyKnown[b->nodeId] = true;
+      peerLastRssi[b->nodeId] = rssi;
+      peerLastSeen[b->nodeId] = now;
+
+      // Print pubkey once when first discovered
+      if (IS_GATEWAY && isNew) {
+        char buf[128];
+        char pubHex[67];
+        hexToStr(pubHex, b->pubKeyCompressed, 33);
+        snprintf(buf, sizeof(buf), "{\"pubkey\":{\"node\":%d,\"pub\":\"%s\"}}", b->nodeId, pubHex);
+        serialPrintAtomic(buf);
+      }
     }
 
     // Build and send observation (backward compatible)
@@ -231,8 +280,10 @@ void onDataRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
     obs.observerTime = now;
 
     if (IS_GATEWAY) {
-      Serial.printf("{\"o\":%d,\"f\":%d,\"r\":%d,\"s\":%u,\"u\":%lu,\"t\":%lu}\n",
+      char buf[256];
+      snprintf(buf, sizeof(buf), "{\"o\":%d,\"f\":%d,\"r\":%d,\"s\":%u,\"u\":%lu,\"t\":%lu}",
         obs.observer, obs.from, obs.rssi, obs.seq, obs.senderUptime, obs.observerTime);
+      serialPrintAtomic(buf);
     } else {
       esp_now_send(gwMAC, (uint8_t*)&obs, sizeof(obs));
     }
@@ -255,15 +306,8 @@ void onDataRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
         memcpy(att.observerPubKey, myPubKeyCompressed, 33);
 
         if (IS_GATEWAY) {
-          // Print attestation as JSON
-          Serial.printf("{\"att\":{\"observer\":%d,\"from\":%d,\"rssi\":%d,\"ts\":%lu,\"devPub\":\"",
-            att.observer, att.from, att.rssi, att.timestamp);
-          printHex(att.devicePubKey, 33);
-          Serial.print("\",\"sig\":\"");
-          printHex(att.signature, 64);
-          Serial.print("\",\"obsPub\":\"");
-          printHex(att.observerPubKey, 33);
-          Serial.println("\"}}");
+          // Attestations not printed to serial (too noisy, causes collisions)
+          // Engine learns pubkeys from beacon observations instead
         } else {
           esp_now_send(gwMAC, (uint8_t*)&att, sizeof(att));
         }
@@ -276,20 +320,66 @@ void onDataRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
   }
   else if (data[0] == 'O' && len >= sizeof(ObsPacket) && IS_GATEWAY) {
     const ObsPacket *obs = (const ObsPacket *)data;
-    Serial.printf("{\"o\":%d,\"f\":%d,\"r\":%d,\"s\":%u,\"u\":%lu,\"t\":%lu}\n",
+    char buf[256];
+    snprintf(buf, sizeof(buf), "{\"o\":%d,\"f\":%d,\"r\":%d,\"s\":%u,\"u\":%lu,\"t\":%lu}",
       obs->observer, obs->from, obs->rssi, obs->seq, obs->senderUptime, obs->observerTime);
+    serialPrintAtomic(buf);
   }
   else if (data[0] == 'A' && len >= sizeof(AttestPacket) && IS_GATEWAY) {
-    // Attestation forwarded from another anchor — print to serial
-    const AttestPacket *att = (const AttestPacket *)data;
-    Serial.printf("{\"att\":{\"observer\":%d,\"from\":%d,\"rssi\":%d,\"ts\":%lu,\"devPub\":\"",
-      att->observer, att->from, att->rssi, att->timestamp);
-    printHex(att->devicePubKey, 33);
-    Serial.print("\",\"sig\":\"");
-    printHex(att->signature, 64);
-    Serial.print("\",\"obsPub\":\"");
-    printHex(att->observerPubKey, 33);
-    Serial.println("\"}}");
+    // Attestations not printed — too noisy. Pubkeys learned from beacons.
+  }
+  else if (data[0] == 'S' && len >= sizeof(SignReqPacket)) {
+    // Sign request — check RSSI and sign if above threshold
+    const SignReqPacket *req = (const SignReqPacket *)data;
+
+    if (!cryptoReady) return;
+
+    SignRespPacket resp;
+    resp.magic = 'R';
+    resp.requestId = req->requestId;
+    resp.nodeId = NODE_ID;
+    memcpy(resp.pubKey, myPubKeyCompressed, 33);
+
+    // Check if we've seen the target device recently (within 10s)
+    bool seen = (req->targetNodeId < MAX_NODES &&
+                 peerPubKeyKnown[req->targetNodeId] &&
+                 (millis() - peerLastSeen[req->targetNodeId]) < 10000);
+
+    if (seen && peerLastRssi[req->targetNodeId] >= req->rssiThreshold) {
+      // RSSI is good — sign the sighash
+      resp.accepted = 1;
+      resp.measuredRssi = peerLastRssi[req->targetNodeId];
+      signHash(req->sighash, resp.signature);
+    } else {
+      // Reject — device not seen or RSSI too low
+      resp.accepted = 0;
+      resp.measuredRssi = seen ? peerLastRssi[req->targetNodeId] : 0;
+      memset(resp.signature, 0, 64);
+    }
+
+    if (IS_GATEWAY) {
+      char buf[384];
+      char sigHex[129], pubHex[67];
+      hexToStr(sigHex, resp.signature, 64);
+      hexToStr(pubHex, resp.pubKey, 33);
+      snprintf(buf, sizeof(buf),
+        "{\"signResp\":{\"reqId\":%d,\"node\":%d,\"accepted\":%d,\"rssi\":%d,\"sig\":\"%s\",\"pub\":\"%s\"}}",
+        resp.requestId, resp.nodeId, resp.accepted, resp.measuredRssi, sigHex, pubHex);
+      serialPrintAtomic(buf);
+    } else {
+      esp_now_send(gwMAC, (uint8_t*)&resp, sizeof(resp));
+    }
+  }
+  else if (data[0] == 'R' && len >= sizeof(SignRespPacket) && IS_GATEWAY) {
+    const SignRespPacket *resp = (const SignRespPacket *)data;
+    char buf[384];
+    char sigHex[129], pubHex[67];
+    hexToStr(sigHex, resp->signature, 64);
+    hexToStr(pubHex, resp->pubKey, 33);
+    snprintf(buf, sizeof(buf),
+      "{\"signResp\":{\"reqId\":%d,\"node\":%d,\"accepted\":%d,\"rssi\":%d,\"sig\":\"%s\",\"pub\":\"%s\"}}",
+      resp->requestId, resp->nodeId, resp->accepted, resp->measuredRssi, sigHex, pubHex);
+    serialPrintAtomic(buf);
   }
 }
 
@@ -356,6 +446,94 @@ void setup() {
 }
 
 // =====================================================
+//  Serial input buffer (gateway only — receives sign requests)
+// =====================================================
+
+#define SERIAL_BUF_SIZE 256
+char serialBuf[SERIAL_BUF_SIZE];
+int serialBufPos = 0;
+
+// Parse hex string to bytes, returns number of bytes parsed
+int parseHex(const char *hex, uint8_t *out, int maxLen) {
+  int len = 0;
+  while (*hex && *(hex+1) && len < maxLen) {
+    char hi = *hex, lo = *(hex+1);
+    uint8_t b = 0;
+    if (hi >= '0' && hi <= '9') b = (hi - '0') << 4;
+    else if (hi >= 'a' && hi <= 'f') b = (hi - 'a' + 10) << 4;
+    else if (hi >= 'A' && hi <= 'F') b = (hi - 'A' + 10) << 4;
+    else break;
+    if (lo >= '0' && lo <= '9') b |= (lo - '0');
+    else if (lo >= 'a' && lo <= 'f') b |= (lo - 'a' + 10);
+    else if (lo >= 'A' && lo <= 'F') b |= (lo - 'A' + 10);
+    else break;
+    out[len++] = b;
+    hex += 2;
+  }
+  return len;
+}
+
+// Process a serial line from the engine
+// Format: SIGN <requestId> <targetNodeId> <rssiThreshold> <sighash_hex>
+void processSerialLine(const char *line) {
+  if (strncmp(line, "SIGN ", 5) != 0) return;
+
+  int reqId, targetId, threshold;
+  char sighashHex[65];
+
+  if (sscanf(line + 5, "%d %d %d %64s", &reqId, &targetId, &threshold, sighashHex) != 4) {
+    Serial.println("{\"err\":\"bad SIGN command\"}");
+    return;
+  }
+
+  SignReqPacket req;
+  req.magic = 'S';
+  req.requestId = (uint8_t)reqId;
+  req.targetNodeId = (uint8_t)targetId;
+  req.rssiThreshold = (int8_t)threshold;
+
+  if (parseHex(sighashHex, req.sighash, 32) != 32) {
+    Serial.println("{\"err\":\"bad sighash hex\"}");
+    return;
+  }
+
+  // Broadcast sign request to all anchors
+  esp_now_send(broadcastMAC, (uint8_t*)&req, sizeof(req));
+
+  // Gateway processes its own sign request locally
+  if (cryptoReady) {
+    SignRespPacket resp;
+    resp.magic = 'R';
+    resp.requestId = req.requestId;
+    resp.nodeId = NODE_ID;
+    memcpy(resp.pubKey, myPubKeyCompressed, 33);
+
+    bool seen = (req.targetNodeId < MAX_NODES &&
+                 peerPubKeyKnown[req.targetNodeId] &&
+                 (millis() - peerLastSeen[req.targetNodeId]) < 10000);
+
+    if (seen && peerLastRssi[req.targetNodeId] >= req.rssiThreshold) {
+      resp.accepted = 1;
+      resp.measuredRssi = peerLastRssi[req.targetNodeId];
+      signHash(req.sighash, resp.signature);
+    } else {
+      resp.accepted = 0;
+      resp.measuredRssi = seen ? peerLastRssi[req.targetNodeId] : 0;
+      memset(resp.signature, 0, 64);
+    }
+
+    char buf[384];
+    char sigHex[129], pubHex[67];
+    hexToStr(sigHex, resp.signature, 64);
+    hexToStr(pubHex, resp.pubKey, 33);
+    snprintf(buf, sizeof(buf),
+      "{\"signResp\":{\"reqId\":%d,\"node\":%d,\"accepted\":%d,\"rssi\":%d,\"sig\":\"%s\",\"pub\":\"%s\"}}",
+      resp.requestId, resp.nodeId, resp.accepted, resp.measuredRssi, sigHex, pubHex);
+    serialPrintAtomic(buf);
+  }
+}
+
+// =====================================================
 //  Loop
 // =====================================================
 
@@ -373,6 +551,22 @@ void loop() {
     memcpy(b.pubKeyCompressed, myPubKeyCompressed, 33);
 
     esp_now_send(broadcastMAC, (uint8_t*)&b, sizeof(b));
+  }
+
+  // Read serial input (gateway only — sign requests from engine)
+  if (IS_GATEWAY) {
+    while (Serial.available()) {
+      char c = Serial.read();
+      if (c == '\n' || c == '\r') {
+        if (serialBufPos > 0) {
+          serialBuf[serialBufPos] = '\0';
+          processSerialLine(serialBuf);
+          serialBufPos = 0;
+        }
+      } else if (serialBufPos < SERIAL_BUF_SIZE - 1) {
+        serialBuf[serialBufPos++] = c;
+      }
+    }
   }
 
   delay(1);
