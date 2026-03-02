@@ -14,12 +14,12 @@
   --border: #0d2a2a;
   --border-light: #0d3030;
   --grid: #0a1a1a;
-  --text-dim: #1a3a3a;
-  --text-sub: #2a5a5a;
-  --text-label: #3a6a6a;
-  --text-muted: #4a7a7a;
-  --text-body: #7fb8b8;
-  --text-bright: #8acaca;
+  --text-dim: #2a4a4a;
+  --text-sub: #4a7a7a;
+  --text-label: #5a9a9a;
+  --text-muted: #6aaaaa;
+  --text-body: #95cccc;
+  --text-bright: #b0e0e0;
   --accent: #00ffd5;
   --touch: #ff3b6f;
   --beacon: #3bf0ff;
@@ -33,10 +33,10 @@
 html, body {
   height: 100%;
   background: var(--bg);
-  color: var(--text-muted);
+  color: var(--text-body);
   font-family: 'JetBrains Mono', monospace;
-  font-size: 12px;
-  letter-spacing: 0.08em;
+  font-size: 13px;
+  letter-spacing: 0.04em;
   overflow: hidden;
 }
 
@@ -63,14 +63,14 @@ html, body {
   filter: drop-shadow(0 0 6px #00ffd580);
 }
 .header-title {
-  font-size: 14px; font-weight: 700; color: var(--accent);
+  font-size: 15px; font-weight: 700; color: var(--accent);
   letter-spacing: 0.12em;
 }
-.header-sub { font-size: 9px; color: var(--text-sub); }
+.header-sub { font-size: 11px; color: var(--text-sub); }
 .header-right { display: flex; align-items: center; gap: 16px; }
-.header-stat { font-size: 9px; color: var(--text-label); }
+.header-stat { font-size: 11px; color: var(--text-label); }
 .badge {
-  font-size: 9px; font-weight: 700; letter-spacing: 0.1em;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.1em;
   padding: 2px 8px; border-radius: 3px;
 }
 .badge-live { color: var(--accent); background: #00ffd510; border: 1px solid #00ffd520; }
@@ -129,11 +129,11 @@ html, body {
   margin-bottom: 10px;
 }
 .card-label {
-  font-size: 9px; font-weight: 700; color: var(--text-sub);
+  font-size: 11px; font-weight: 700; color: var(--text-sub);
   letter-spacing: 0.15em; margin-bottom: 6px;
 }
-.card-value { font-size: 18px; font-weight: 700; color: var(--text-bright); }
-.card-sub { font-size: 9px; color: var(--text-label); margin-top: 2px; }
+.card-value { font-size: 20px; font-weight: 700; color: var(--text-bright); }
+.card-sub { font-size: 11px; color: var(--text-label); margin-top: 3px; }
 .prop-row {
   display: flex; justify-content: space-between; align-items: center;
   padding: 4px 0;
@@ -154,8 +154,8 @@ html, body {
   padding: 8px;
 }
 .sidebar-label {
-  font-size: 9px; font-weight: 700; color: var(--text-sub);
-  letter-spacing: 0.15em; padding: 8px 8px 4px;
+  font-size: 11px; font-weight: 700; color: var(--text-sub);
+  letter-spacing: 0.15em; padding: 10px 8px 6px;
 }
 .node-item {
   padding: 8px;
@@ -169,10 +169,10 @@ html, body {
 .node-item.anchor { border-left-color: var(--accent); }
 .node-item.peer { border-left-color: var(--beacon); }
 .node-item.unknown { border-left-color: var(--touch); opacity: 0.6; }
-.node-name { font-weight: 700; font-size: 11px; }
+.node-name { font-weight: 700; font-size: 13px; }
 .node-name.anchor-text { color: var(--accent); }
 .node-name.peer-text { color: var(--beacon); }
-.node-meta { font-size: 9px; color: var(--text-label); margin-top: 2px; }
+.node-meta { font-size: 11px; color: var(--text-label); margin-top: 3px; }
 .cert-bar-bg {
   width: 100%; height: 3px; background: #0a1a1a;
   border-radius: 2px; margin-top: 4px;
@@ -181,10 +181,10 @@ html, body {
   height: 3px; background: var(--accent); border-radius: 2px;
   transition: width 0.5s;
 }
-.node-peers { margin-top: 6px; padding-top: 4px; border-top: 1px solid #0a1a1a; }
+.node-peers { margin-top: 6px; padding-top: 5px; border-top: 1px solid #0a1a1a; }
 .peer-obs {
-  font-size: 9px; padding: 2px 0;
-  display: flex; gap: 6px; align-items: center;
+  font-size: 11px; padding: 2px 0;
+  display: flex; gap: 8px; align-items: center;
 }
 .peer-obs-id { color: var(--text-body); font-weight: 700; min-width: 24px; }
 .peer-obs-dist { color: var(--text-muted); min-width: 48px; }
@@ -203,13 +203,13 @@ html, body {
   overflow: hidden;
 }
 .ticker-label {
-  font-size: 8px; font-weight: 700; color: var(--text-sub);
+  font-size: 10px; font-weight: 700; color: var(--text-sub);
   letter-spacing: 0.15em; flex-shrink: 0;
 }
 .ticker-events {
-  display: flex; gap: 12px; overflow: hidden; flex: 1;
+  display: flex; gap: 14px; overflow: hidden; flex: 1;
 }
-.ticker-event { font-size: 9px; color: var(--text-muted); white-space: nowrap; }
+.ticker-event { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
 .ticker-event .type { font-weight: 700; }
 .ticker-event .type.beacon { color: var(--beacon); }
 .ticker-event .type.rssi { color: var(--rssi); }
@@ -386,12 +386,12 @@ function renderMap(data) {
   // Column labels
   for (let c = colStart; c < colEnd; c++) {
     const x = sx((c + 0.5) * cellSize);
-    html += `<text x="${x}" y="${ofsY+rows*cellPx+16}" fill="#2a5a5a" font-size="10" font-family="JetBrains Mono" text-anchor="middle" letter-spacing="0.1em">${colLetter(c)}</text>`;
+    html += `<text x="${x}" y="${ofsY+rows*cellPx+18}" fill="#4a7a7a" font-size="12" font-family="JetBrains Mono" text-anchor="middle" letter-spacing="0.1em">${colLetter(c)}</text>`;
   }
   // Row labels
   for (let r = rowStart; r < rowEnd; r++) {
     const y = sy((r + 0.5) * cellSize);
-    html += `<text x="${ofsX-10}" y="${y+4}" fill="#2a5a5a" font-size="10" font-family="JetBrains Mono" text-anchor="end" letter-spacing="0.1em">${r-rowStart+1}</text>`;
+    html += `<text x="${ofsX-10}" y="${y+4}" fill="#4a7a7a" font-size="12" font-family="JetBrains Mono" text-anchor="end" letter-spacing="0.1em">${r-rowStart+1}</text>`;
   }
 
   // Links
@@ -426,7 +426,7 @@ function renderMap(data) {
       // Triangle marker
       html += `<polygon points="${x},${y-22} ${x-4},${y-17} ${x+4},${y-17}" fill="#00ffd5" opacity="0.8"/>`;
       // Label
-      html += `<text x="${x}" y="${y-26}" fill="#00ffd5" font-size="10" font-weight="700" font-family="JetBrains Mono" text-anchor="middle" letter-spacing="0.1em">${n.id}</text>`;
+      html += `<text x="${x}" y="${y-26}" fill="#00ffd5" font-size="12" font-weight="700" font-family="JetBrains Mono" text-anchor="middle" letter-spacing="0.1em">${n.id}</text>`;
       // Selection ring
       if (isSelected) html += `<circle cx="${x}" cy="${y}" r="24" stroke="#ffffff" stroke-width="0.5" fill="none" opacity="0.3" stroke-dasharray="4 4"/>`;
       html += '</g>';
@@ -453,8 +453,8 @@ function renderMap(data) {
       html += `<circle cx="${x}" cy="${y}" r="5" fill="${fill}" style="filter:drop-shadow(0 0 ${glowSize}px ${strokeColor})"/>`;
       // Label on hover / selected
       if (isSelected) {
-        html += `<text x="${x}" y="${y-14}" fill="${strokeColor}" font-size="10" font-weight="700" font-family="JetBrains Mono" text-anchor="middle">${n.id}</text>`;
-        html += `<text x="${x}" y="${y+ringR+12}" fill="#3a6a6a" font-size="8" font-family="JetBrains Mono" text-anchor="middle">${(cert*100).toFixed(1)}%</text>`;
+        html += `<text x="${x}" y="${y-16}" fill="${strokeColor}" font-size="12" font-weight="700" font-family="JetBrains Mono" text-anchor="middle">${n.id}</text>`;
+        html += `<text x="${x}" y="${y+ringR+14}" fill="#5a9a9a" font-size="10" font-family="JetBrains Mono" text-anchor="middle">${(cert*100).toFixed(1)}%</text>`;
         html += `<circle cx="${x}" cy="${y}" r="24" stroke="#ffffff" stroke-width="0.5" fill="none" opacity="0.3" stroke-dasharray="4 4"/>`;
       }
       html += '</g>';
@@ -465,7 +465,7 @@ function renderMap(data) {
   const scaleX1 = ofsX + 10;
   const scaleY1 = ofsY + rows * cellPx - 10;
   html += `<line x1="${scaleX1}" y1="${scaleY1}" x2="${scaleX1+cellPx}" y2="${scaleY1}" stroke="#3a6a6a" stroke-width="1.5" opacity="0.3"/>`;
-  html += `<text x="${scaleX1+cellPx/2}" y="${scaleY1-6}" fill="#5a8a8a" font-size="9" font-family="JetBrains Mono" text-anchor="middle" opacity="0.3">~1m</text>`;
+  html += `<text x="${scaleX1+cellPx/2}" y="${scaleY1-6}" fill="#5a8a8a" font-size="11" font-family="JetBrains Mono" text-anchor="middle" opacity="0.4">~1m</text>`;
 
   // SVG defs for glow filters
   const defs = `<defs>
