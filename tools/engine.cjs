@@ -33,6 +33,7 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const https = require('https');
 
 // =====================================================
 //  CLI args
@@ -488,6 +489,230 @@ function getState() {
 
 const DASHBOARD_PATH = path.join(__dirname, 'dashboard.html');
 const getHTML = () => fs.readFileSync(DASHBOARD_PATH, 'utf8');
+
+// =====================================================
+//  Bounty API
+// =====================================================
+
+const BOUNTY_DIR = path.join(DATA_DIR, 'bounties');
+const CONTRACTS_DIR = path.join(__dirname, '..', 'contracts');
+const ANCHOR_KEYS_PATH = path.join(DATA_DIR, 'anchor-keys.json');
+const DEFAULT_WALLET = path.join(require('os').homedir(), '.openclaw', 'bsv-wallet.json');
+const DEPLOY_FEE = 500;
+const CLAIM_FEE = 500;
+
+// Cache for spent status: txid → { spent: bool, checkedAt: timestamp }
+const spentCache = new Map();
+const SPENT_CACHE_TTL = 30000; // 30s
+
+function httpsGet(url) {
+  return new Promise((resolve, reject) => {
+    https.get(url, { headers: { Accept: 'application/json' } }, res => {
+      let d = '';
+      res.on('data', c => d += c);
+      res.on('end', () => {
+        try { resolve(JSON.parse(d)); }
+        catch { resolve(d.trim()); }
+      });
+    }).on('error', reject);
+  });
+}
+
+function httpsGetRaw(url) {
+  return new Promise((resolve, reject) => {
+    https.get(url, res => {
+      let d = '';
+      res.on('data', c => d += c);
+      res.on('end', () => resolve(d.trim()));
+    }).on('error', reject);
+  });
+}
+
+function wocBroadcast(txhex) {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify({ txhex });
+    const req = https.request({
+      hostname: 'api.whatsonchain.com',
+      path: '/v1/bsv/main/tx/raw',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) },
+    }, res => {
+      let d = '';
+      res.on('data', c => d += c);
+      res.on('end', () => {
+        if (res.statusCode !== 200) reject(new Error(`Broadcast failed (${res.statusCode}): ${d}`));
+        else resolve(d.replace(/"/g, '').trim());
+      });
+    });
+    req.on('error', reject);
+    req.write(data);
+    req.end();
+  });
+}
+
+async function checkSpent(txid) {
+  const cached = spentCache.get(txid);
+  if (cached && Date.now() - cached.checkedAt < SPENT_CACHE_TTL) return cached.spent;
+  try {
+    const resp = await httpsGetRaw(`https://api.whatsonchain.com/v1/bsv/main/tx/${txid}/0/spent`);
+    // WoC returns spending tx info if spent, or error/empty if unspent
+    const spent = resp.length > 0 && !resp.includes('not yet spent') && !resp.includes('error') && !resp.includes('404') && !resp.includes('Not Found') && !resp.includes('not found');
+    spentCache.set(txid, { spent, checkedAt: Date.now() });
+    return spent;
+  } catch {
+    return false;
+  }
+}
+
+async function getBounties() {
+  if (!fs.existsSync(BOUNTY_DIR)) return [];
+  const files = fs.readdirSync(BOUNTY_DIR).filter(f => f.endsWith('.json'));
+  const bounties = [];
+  for (const f of files) {
+    try {
+      const data = JSON.parse(fs.readFileSync(path.join(BOUNTY_DIR, f), 'utf-8'));
+      const spent = await checkSpent(data.bountyTxid);
+      bounties.push({ ...data, spent });
+    } catch {}
+  }
+  return bounties;
+}
+
+function loadAnchorKeys() {
+  if (fs.existsSync(ANCHOR_KEYS_PATH)) {
+    return JSON.parse(fs.readFileSync(ANCHOR_KEYS_PATH, 'utf-8'));
+  }
+  // Generate if missing
+  const bsvLib = require(path.join(CONTRACTS_DIR, 'node_modules/scrypt-ts')).bsv;
+  const keys = {};
+  for (const id of [1, 2, 3]) {
+    const k = new bsvLib.PrivateKey();
+    keys[id] = { wif: k.toWIF(), pub: k.toPublicKey().toHex(), address: k.toAddress().toString() };
+  }
+  fs.mkdirSync(path.dirname(ANCHOR_KEYS_PATH), { recursive: true });
+  fs.writeFileSync(ANCHOR_KEYS_PATH, JSON.stringify(keys, null, 2));
+  return keys;
+}
+
+async function deployBounty(centerX, centerY, radius, amount) {
+  const { SpatialBounty } = require(path.join(CONTRACTS_DIR, 'dist/src/contracts/spatialBounty'));
+  const { bsv: bsvLib, toByteString, PubKey } = require(path.join(CONTRACTS_DIR, 'node_modules/scrypt-ts'));
+  const ARTIFACT_PATH = path.join(CONTRACTS_DIR, 'artifacts', 'spatialBounty.json');
+
+  // Use real ESP32 pubkeys from the mesh
+  const anchorPubs = [1, 2, 3].map(id => {
+    const pub = nodePubKeys.get(id);
+    if (!pub) throw new Error(`No pubkey for anchor ${id} — is it online?`);
+    return pub;
+  });
+  const wallet = JSON.parse(fs.readFileSync(DEFAULT_WALLET, 'utf-8'));
+  const fundingKey = bsvLib.PrivateKey.fromWIF(wallet.wif);
+  const fundingAddr = fundingKey.toAddress();
+
+  SpatialBounty.loadArtifact(require(ARTIFACT_PATH));
+
+  const bounty = new SpatialBounty(
+    PubKey(toByteString(anchorPubs[0])),
+    PubKey(toByteString(anchorPubs[1])),
+    PubKey(toByteString(anchorPubs[2]))
+  );
+
+  const utxos = await httpsGet(`https://api.whatsonchain.com/v1/bsv/main/address/${fundingAddr.toString()}/unspent`);
+  if (!utxos || utxos.length === 0) throw new Error('No UTXOs');
+  const totalAvailable = utxos.reduce((s, u) => s + u.value, 0);
+  if (totalAvailable < amount + DEPLOY_FEE) throw new Error(`Need ${amount + DEPLOY_FEE} sats, have ${totalAvailable}`);
+
+  const tx = new bsvLib.Transaction();
+  for (const u of utxos) {
+    tx.from({ txId: u.tx_hash, outputIndex: u.tx_pos, script: bsvLib.Script.buildPublicKeyHashOut(fundingAddr).toHex(), satoshis: u.value });
+  }
+  tx.addOutput(new bsvLib.Transaction.Output({ script: bounty.lockingScript, satoshis: amount }));
+  const change = totalAvailable - amount - DEPLOY_FEE;
+  if (change > 546) tx.addOutput(new bsvLib.Transaction.Output({ script: bsvLib.Script.buildPublicKeyHashOut(fundingAddr), satoshis: change }));
+  tx.sign(fundingKey);
+
+  const txid = await wocBroadcast(tx.serialize());
+
+  // Save state
+  fs.mkdirSync(BOUNTY_DIR, { recursive: true });
+  const state = {
+    bountyTxid: txid, outputIndex: 0, amount,
+    anchor1: anchorPubs[0], anchor2: anchorPubs[1], anchor3: anchorPubs[2],
+    funder: fundingAddr.toString(), deployedAt: new Date().toISOString(),
+    centerX, centerY, radius,
+  };
+  fs.writeFileSync(path.join(BOUNTY_DIR, `${txid.slice(0, 16)}.json`), JSON.stringify(state, null, 2));
+  return { txid, amount };
+}
+
+async function claimBounty(bountyTxid, targetNodeId, rssiThreshold) {
+  const { SpatialBounty } = require(path.join(CONTRACTS_DIR, 'dist/src/contracts/spatialBounty'));
+  const { bsv: bsvLib, toByteString, PubKey, PubKeyHash, DefaultProvider, TestWallet, findSig } = require(path.join(CONTRACTS_DIR, 'node_modules/scrypt-ts'));
+  const ARTIFACT_PATH = path.join(CONTRACTS_DIR, 'artifacts', 'spatialBounty.json');
+
+  const anchorKeys = loadAnchorKeys();
+  const anchorIds = [1, 2, 3];
+  const anchorPrivKeys = anchorIds.map(id => bsvLib.PrivateKey.fromWIF(anchorKeys[id].wif));
+  const anchorPubKeys = anchorIds.map(id => anchorKeys[id].pub);
+
+  const wallet = JSON.parse(fs.readFileSync(DEFAULT_WALLET, 'utf-8'));
+  const fundingKey = bsvLib.PrivateKey.fromWIF(wallet.wif);
+  const deviceAddr = fundingKey.toAddress();
+  const devicePkh = toByteString(deviceAddr.hashBuffer.toString('hex'));
+
+  // Mesh approval
+  const approval = await requestSignatures(targetNodeId, rssiThreshold, '0'.repeat(64), anchorIds, 10000);
+  const rssiValues = [];
+  for (const id of anchorIds) {
+    const resp = approval[id];
+    if (!resp) throw new Error(`Anchor ${id}: no response`);
+    if (!resp.accepted) throw new Error(`Anchor ${id}: rejected (rssi: ${resp.rssi})`);
+    rssiValues.push(resp.rssi);
+  }
+
+  // Load bounty from chain
+  SpatialBounty.loadArtifact(require(ARTIFACT_PATH));
+  const rawHex = await httpsGetRaw(`https://api.whatsonchain.com/v1/bsv/main/tx/${bountyTxid}/hex`);
+  const prevTx = new bsvLib.Transaction(rawHex);
+  const bountyFromChain = SpatialBounty.fromTx(prevTx, 0);
+  const payAmount = bountyFromChain.balance - CLAIM_FEE;
+
+  const provider = new DefaultProvider({ network: bsvLib.Networks.mainnet });
+  const signer = new TestWallet(anchorPrivKeys, provider);
+  await provider.connect();
+  await bountyFromChain.connect(signer);
+
+  bountyFromChain.bindTxBuilder('claim', (current) => {
+    const unsignedTx = new bsvLib.Transaction();
+    unsignedTx.addInput(current.buildContractInput());
+    unsignedTx.addOutput(new bsvLib.Transaction.Output({ script: bsvLib.Script.buildPublicKeyHashOut(deviceAddr), satoshis: payAmount }));
+    return Promise.resolve({ tx: unsignedTx, atInputIndex: 0, nexts: [] });
+  });
+
+  const a1pk = bsvLib.PublicKey.fromString(anchorPubKeys[0]);
+  const a2pk = bsvLib.PublicKey.fromString(anchorPubKeys[1]);
+  const a3pk = bsvLib.PublicKey.fromString(anchorPubKeys[2]);
+
+  const callResult = await bountyFromChain.methods.claim(
+    PubKeyHash(devicePkh),
+    (sigResps) => findSig(sigResps, a1pk),
+    (sigResps) => findSig(sigResps, a2pk),
+    (sigResps) => findSig(sigResps, a3pk),
+    BigInt(payAmount),
+    { autoPayFee: false, partiallySigned: true, estimateFee: false, pubKeyOrAddrToSign: [a1pk, a2pk, a3pk] }
+  );
+
+  const claimTxid = await wocBroadcast(callResult.tx.uncheckedSerialize());
+  return { claimTxid, payout: payAmount, rssi: rssiValues };
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => { try { resolve(JSON.parse(body)); } catch(e) { reject(e); } });
+  });
+}
 const _UNUSED = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>SP1 Mesh</title>
 <style>
@@ -685,6 +910,44 @@ function startWeb() {
     } else if (req.url === '/api/pubkeys') {
       res.writeHead(200, headers);
       res.end(JSON.stringify(Object.fromEntries(nodePubKeys)));
+    } else if (req.url === '/api/events') {
+      // SSE endpoint
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+        'Access-Control-Allow-Origin': '*',
+      });
+      res.write(':\n\n'); // keepalive
+      sseClients.add(res);
+      req.on('close', () => sseClients.delete(res));
+      return;
+    } else if (req.url === '/api/bounties') {
+      getBounties().then(bounties => {
+        res.writeHead(200, headers);
+        res.end(JSON.stringify(bounties));
+      }).catch(err => {
+        res.writeHead(500, headers);
+        res.end(JSON.stringify({ error: err.message }));
+      });
+    } else if (req.url === '/api/deploy-bounty' && req.method === 'POST') {
+      readBody(req).then(async (params) => {
+        const result = await deployBounty(params.centerX, params.centerY, params.radius, params.amount);
+        res.writeHead(200, headers);
+        res.end(JSON.stringify(result));
+      }).catch(err => {
+        res.writeHead(500, headers);
+        res.end(JSON.stringify({ error: err.message }));
+      });
+    } else if (req.url === '/api/claim-bounty' && req.method === 'POST') {
+      readBody(req).then(async (params) => {
+        const result = await claimBounty(params.bountyTxid, params.targetNodeId, params.rssiThreshold);
+        res.writeHead(200, headers);
+        res.end(JSON.stringify(result));
+      }).catch(err => {
+        res.writeHead(500, headers);
+        res.end(JSON.stringify({ error: err.message }));
+      });
     } else if (req.url === '/api/sign' && req.method === 'POST') {
       // POST /api/sign { targetNodeId, rssiThreshold, sighash, anchorIds, timeoutMs? }
       let body = '';
@@ -796,6 +1059,285 @@ async function run() {
 
   // Terminal refresh
   setInterval(printStatus, 3000);
+
+  // Auto-claim loop
+  setInterval(autoClaimLoop, 3000);
+}
+
+// =====================================================
+//  Auto-claim loop
+// =====================================================
+
+const crypto = require('crypto');
+
+function sha256(buf) { return crypto.createHash('sha256').update(buf).digest(); }
+function sha256d(buf) { return sha256(sha256(buf)); }
+
+// secp256k1 curve order N
+const SECP256K1_N = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141');
+const SECP256K1_HALF_N = SECP256K1_N / 2n;
+
+function rawSigToDER(rawHex) {
+  const raw = Buffer.from(rawHex, 'hex');
+  if (raw.length !== 64) throw new Error(`Expected 64 bytes, got ${raw.length}`);
+  let r = raw.slice(0, 32);
+  let s = raw.slice(32, 64);
+
+  // Enforce low-S (BIP 62 / canonical signatures)
+  let sBig = BigInt('0x' + s.toString('hex'));
+  if (sBig > SECP256K1_HALF_N) {
+    sBig = SECP256K1_N - sBig;
+    s = Buffer.from(sBig.toString(16).padStart(64, '0'), 'hex');
+  }
+
+  while (r.length > 1 && r[0] === 0 && r[1] < 0x80) r = r.slice(1);
+  while (s.length > 1 && s[0] === 0 && s[1] < 0x80) s = s.slice(1);
+  if (r[0] >= 0x80) r = Buffer.concat([Buffer.from([0]), r]);
+  if (s[0] >= 0x80) s = Buffer.concat([Buffer.from([0]), s]);
+  const der = Buffer.concat([
+    Buffer.from([0x30, r.length + s.length + 4]),
+    Buffer.from([0x02, r.length]), r,
+    Buffer.from([0x02, s.length]), s,
+  ]);
+  return Buffer.concat([der, Buffer.from([0x41])]);
+}
+
+function pushData(buf) {
+  const len = buf.length;
+  if (len === 0) return Buffer.from([0x00]);
+  if (len === 1 && buf[0] >= 1 && buf[0] <= 16) return Buffer.from([0x50 + buf[0]]);
+  if (len <= 75) return Buffer.concat([Buffer.from([len]), buf]);
+  if (len <= 255) return Buffer.concat([Buffer.from([0x4c, len]), buf]);
+  if (len <= 65535) {
+    const b = Buffer.alloc(3); b[0] = 0x4d; b.writeUInt16LE(len, 1);
+    return Buffer.concat([b, buf]);
+  }
+  throw new Error(`Data too large: ${len}`);
+}
+
+function encodeScriptNum(n) {
+  if (n === 0n) return Buffer.alloc(0);
+  const neg = n < 0n;
+  let abs = neg ? -n : n;
+  const bytes = [];
+  while (abs > 0n) { bytes.push(Number(abs & 0xffn)); abs >>= 8n; }
+  if (bytes[bytes.length - 1] & 0x80) bytes.push(neg ? 0x80 : 0x00);
+  else if (neg) bytes[bytes.length - 1] |= 0x80;
+  return Buffer.from(bytes);
+}
+
+function writeVarInt(n) {
+  if (n < 0xfd) return Buffer.from([n]);
+  if (n <= 0xffff) { const b = Buffer.alloc(3); b[0] = 0xfd; b.writeUInt16LE(n, 1); return b; }
+  if (n <= 0xffffffff) { const b = Buffer.alloc(5); b[0] = 0xfe; b.writeUInt32LE(n, 1); return b; }
+  throw new Error('VarInt too large');
+}
+
+function computeSighashPreimage(tx, inputIndex, lockingScript, satoshis) {
+  const sighashType = 0x41; // SIGHASH_ALL | FORKID
+  const nVersion = Buffer.alloc(4); nVersion.writeUInt32LE(tx.version, 0);
+
+  const prevouts = Buffer.concat(tx.inputs.map(inp => {
+    const txidBuf = Buffer.isBuffer(inp.prevTxId) ? Buffer.from(inp.prevTxId).reverse() : Buffer.from(inp.prevTxId, 'hex').reverse();
+    const voutBuf = Buffer.alloc(4); voutBuf.writeUInt32LE(inp.outputIndex, 0);
+    return Buffer.concat([txidBuf, voutBuf]);
+  }));
+  const hashPrevouts = sha256d(prevouts);
+
+  const sequences = Buffer.concat(tx.inputs.map(inp => {
+    const b = Buffer.alloc(4); b.writeUInt32LE(inp.sequenceNumber, 0); return b;
+  }));
+  const hashSequence = sha256d(sequences);
+
+  const thisInput = tx.inputs[inputIndex];
+  const outpointTxid = Buffer.isBuffer(thisInput.prevTxId) ? Buffer.from(thisInput.prevTxId).reverse() : Buffer.from(thisInput.prevTxId, 'hex').reverse();
+  const outpointVout = Buffer.alloc(4); outpointVout.writeUInt32LE(thisInput.outputIndex, 0);
+  const outpoint = Buffer.concat([outpointTxid, outpointVout]);
+
+  const scriptBuf = Buffer.isBuffer(lockingScript) ? lockingScript : Buffer.from(lockingScript, 'hex');
+  const scriptCode = Buffer.concat([writeVarInt(scriptBuf.length), scriptBuf]);
+
+  const valueBuf = Buffer.alloc(8); valueBuf.writeBigUInt64LE(BigInt(satoshis), 0);
+  const nSequence = Buffer.alloc(4); nSequence.writeUInt32LE(thisInput.sequenceNumber, 0);
+
+  const outputs = Buffer.concat(tx.outputs.map(out => {
+    const valBuf = Buffer.alloc(8); valBuf.writeBigUInt64LE(BigInt(out.satoshis), 0);
+    const sBuf = out.script.toBuffer();
+    return Buffer.concat([valBuf, writeVarInt(sBuf.length), sBuf]);
+  }));
+  const hashOutputs = sha256d(outputs);
+
+  const nLocktime = Buffer.alloc(4); nLocktime.writeUInt32LE(tx.nLockTime, 0);
+  const sighashTypeBuf = Buffer.alloc(4); sighashTypeBuf.writeUInt32LE(sighashType, 0);
+
+  const preimage = Buffer.concat([nVersion, hashPrevouts, hashSequence, outpoint, scriptCode, valueBuf, nSequence, hashOutputs, nLocktime, sighashTypeBuf]);
+  return { preimage, sighash: sha256d(preimage) };
+}
+
+// Track in-progress claims to avoid double-claiming
+const claimsInProgress = new Set();
+const sseClients = new Set();
+
+async function autoClaimLoop() {
+  try {
+    const bounties = await getBounties();
+    const activeBounties = bounties.filter(b =>
+      !b.spent && b.centerX !== undefined && b.centerY !== undefined && b.radius !== undefined
+      && !claimsInProgress.has(b.bountyTxid)
+    );
+    if (activeBounties.length === 0) return;
+
+    // Get positioned non-anchor peers
+    const peers = [];
+    for (const [id, node] of nodes) {
+      if (node.isAnchor || !node.positioned) continue;
+      const pubHex = nodePubKeys.get(id);
+      if (!pubHex) continue;
+      peers.push({ id, x: node.position.x, y: node.position.y, pubHex });
+    }
+    if (peers.length === 0) return;
+
+    const { bsv: bsvLib } = require(path.join(CONTRACTS_DIR, 'node_modules/scrypt-ts'));
+
+    for (const bounty of activeBounties) {
+      for (const peer of peers) {
+        const dx = peer.x - bounty.centerX;
+        const dy = peer.y - bounty.centerY;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist >= bounty.radius) continue;
+
+        // Peer is inside bounty zone — trigger claim
+        const bountyTxid = bounty.bountyTxid;
+        claimsInProgress.add(bountyTxid);
+        console.log(`\n🎯 AUTO-CLAIM: Node #${peer.id} inside bounty ${bountyTxid.slice(0,8)}… (dist=${dist.toFixed(0)} < radius=${bounty.radius})`);
+
+        try {
+          // Step 1: Fetch bounty TX
+          console.log('  ⛓️  Fetching bounty TX...');
+          const rawHex = await httpsGetRaw(`https://api.whatsonchain.com/v1/bsv/main/tx/${bountyTxid}/hex`);
+          const prevTx = new bsvLib.Transaction(rawHex);
+          const vout = bounty.outputIndex || 0;
+          const bountyOutput = prevTx.outputs[vout];
+          if (!bountyOutput) throw new Error(`No output at vout ${vout}`);
+
+          const bountyAmount = bountyOutput.satoshis;
+          const payAmount = bountyAmount - CLAIM_FEE;
+          if (payAmount <= 0) throw new Error(`Bounty too small: ${bountyAmount}`);
+          console.log(`  💰 Amount: ${bountyAmount} sats (payout: ${payAmount}, fee: ${CLAIM_FEE})`);
+
+          // Step 2: Derive device address from ESP32 pubkey
+          const devicePub = bsvLib.PublicKey.fromString(peer.pubHex);
+          const deviceAddr = devicePub.toAddress();
+          const devicePkhBuf = deviceAddr.hashBuffer;
+          console.log(`  📱 Device: ${deviceAddr.toString()} (node #${peer.id})`);
+
+          // Step 3: Build unsigned TX
+          console.log('  🔧 Building unsigned TX...');
+          const claimTx = new bsvLib.Transaction();
+          const inp = new bsvLib.Transaction.Input({
+            prevTxId: bountyTxid,
+            outputIndex: vout,
+            script: new bsvLib.Script(),
+            sequenceNumber: 0xffffffff,
+          });
+          inp.output = bountyOutput;
+          claimTx.uncheckedAddInput(inp);
+          claimTx.addOutput(new bsvLib.Transaction.Output({
+            script: bsvLib.Script.buildPublicKeyHashOut(deviceAddr),
+            satoshis: payAmount,
+          }));
+
+          // Step 4: Compute sighash preimage
+          console.log('  🔐 Computing sighash preimage...');
+          const lockingScriptHex = bountyOutput.script.toHex();
+          const { preimage, sighash } = computeSighashPreimage(claimTx, 0, lockingScriptHex, bountyAmount);
+          const sighashHex = sighash.toString('hex');
+          console.log(`  Preimage: ${preimage.length} bytes, Sighash: ${sighashHex}`);
+
+          // Step 5: Request anchor signatures
+          const anchorIds = [1, 2, 3];
+          console.log(`  📻 Requesting anchor signatures for node #${peer.id}...`);
+          const signResult = await requestSignatures(peer.id, -90, sighashHex, anchorIds, 15000);
+
+          const sigs = [];
+          for (const aid of anchorIds) {
+            const resp = signResult[aid];
+            if (!resp) throw new Error(`Anchor ${aid}: no response`);
+            if (!resp.accepted) throw new Error(`Anchor ${aid}: rejected (rssi: ${resp.rssi})`);
+            console.log(`  ✓ Anchor ${aid}: rssi ${resp.rssi} dBm`);
+            const sigField = resp.signature || resp.sig;
+            if (!sigField) throw new Error(`Anchor ${aid}: no signature in response`);
+            sigs.push(rawSigToDER(sigField));
+          }
+
+          // Step 6: Assemble unlocking script
+          console.log('  📦 Assembling unlocking script...');
+          const amountBuf = encodeScriptNum(BigInt(payAmount));
+          const unlockingScript = Buffer.concat([
+            pushData(devicePkhBuf),
+            pushData(sigs[0]),
+            pushData(sigs[1]),
+            pushData(sigs[2]),
+            pushData(amountBuf),
+            pushData(preimage),
+          ]);
+          claimTx.inputs[0].setScript(bsvLib.Script.fromBuffer(unlockingScript));
+          const txhex = claimTx.uncheckedSerialize();
+          console.log(`  TX: ${txhex.length / 2} bytes`);
+
+          // Step 7: Broadcast
+          console.log('  📡 Broadcasting...');
+          const claimTxid = await wocBroadcast(txhex);
+          console.log(`  ✅ CLAIMED! ${claimTxid}`);
+          console.log(`  https://whatsonchain.com/tx/${claimTxid}`);
+
+          // Push SSE event
+          const evt = JSON.stringify({ type: 'claim', bountyTxid, claimTxid, node: peer.id, device: deviceAddr.toString() });
+          for (const client of sseClients) {
+            try { client.write(`data: ${evt}\n\n`); } catch {}
+          }
+          // Clear spent cache so /api/bounties reflects immediately
+          spentCache.delete(bountyTxid);
+
+          // Step 8: Update bounty state file
+          const bountyFiles = fs.readdirSync(BOUNTY_DIR).filter(f => f.endsWith('.json'));
+          for (const f of bountyFiles) {
+            const fp = path.join(BOUNTY_DIR, f);
+            try {
+              const data = JSON.parse(fs.readFileSync(fp, 'utf-8'));
+              if (data.bountyTxid === bountyTxid) {
+                data.claimed = true;
+                data.claimTxid = claimTxid;
+                data.claimedBy = deviceAddr.toString();
+                data.claimedByNode = peer.id;
+                data.claimedAt = new Date().toISOString();
+                fs.writeFileSync(fp, JSON.stringify(data, null, 2));
+                console.log(`  📝 Updated bounty state file: ${f}`);
+                break;
+              }
+            } catch {}
+          }
+
+          // Clear spent cache so next getBounties() sees it as spent
+          spentCache.delete(bountyTxid);
+
+        } catch (err) {
+          console.error(`  ❌ Auto-claim failed for ${bountyTxid.slice(0,8)}…: ${err.message}`);
+          if (err.message.includes('Missing inputs')) {
+            // UTXO already spent — mark permanently so we stop retrying
+            console.log(`  🗑️  Marking ${bountyTxid.slice(0,8)}… as spent (UTXO gone)`);
+            spentCache.set(bountyTxid, { spent: true, checkedAt: Date.now() + 86400000 }); // cache for 24h
+            return; // leave in claimsInProgress forever
+          }
+          claimsInProgress.delete(bountyTxid);
+        }
+
+        break; // One claim per bounty per loop iteration
+      }
+    }
+  } catch (err) {
+    console.error(`❌ Auto-claim loop error: ${err.message}`);
+  }
 }
 
 run().catch(console.error);
