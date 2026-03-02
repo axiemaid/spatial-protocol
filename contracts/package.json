@@ -1,0 +1,19 @@
+{
+  "name": "sp1-contracts",
+  "version": "0.1.0",
+  "description": "SpatialBounty covenant — pays devices for being in a physical zone",
+  "scripts": {
+    "compile": "npx scrypt-cli compile -i src/contracts/spatialBounty.ts"
+  },
+  "author": "axiemaid",
+  "license": "MIT",
+  "type": "commonjs",
+  "dependencies": {
+    "scrypt-cli": "^0.2.3",
+    "scrypt-ts": "^1.4.5",
+    "scrypt-ts-transpiler": "^1.2.29",
+    "ts-node": "^10.9.2",
+    "ts-patch": "^3.3.0",
+    "typescript": "5.3.3"
+  }
+}

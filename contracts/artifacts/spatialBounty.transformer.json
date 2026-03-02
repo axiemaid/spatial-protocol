@@ -1,0 +1,10 @@
+{
+  "success": true,
+  "errors": [],
+  "scryptfile": "spatialBounty.scrypt",
+  "sourceMapFile": "spatialBounty.scrypt.map",
+  "ctxMethods": [
+    "claim",
+    "fund"
+  ]
+}
