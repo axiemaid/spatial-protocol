@@ -247,32 +247,39 @@ function trilaterate(targetId) {
   }
 
   // Gradient descent — minimize weighted distance error
-  let lr = 1.0;
-  for (let iter = 0; iter < 100; iter++) {
+  // Normalize weights so they sum to 1
+  const totalWeight = observers.reduce((s, o) => s + o.weight, 0);
+  for (const o of observers) o.normWeight = o.weight / totalWeight;
+
+  let lr = 5.0;
+  for (let iter = 0; iter < 200; iter++) {
     let gx = 0, gy = 0, gz = 0;
 
     for (const o of observers) {
       const dx = px - o.pos.x;
       const dy = py - o.pos.y;
       const dz = pz - o.pos.z;
-      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 0.01;
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
       const err = dist - o.dist;
 
-      gx += o.weight * err * (dx / dist);
-      gy += o.weight * err * (dy / dist);
-      gz += o.weight * err * (dz / dist);
+      gx += o.normWeight * err * (dx / dist);
+      gy += o.normWeight * err * (dy / dist);
+      gz += o.normWeight * err * (dz / dist);
     }
 
     px -= lr * gx;
     py -= lr * gy;
     pz -= lr * gz;
-    lr *= 0.97;
+    lr *= 0.98;
   }
+
+  // Guard against NaN/Infinity
+  if (!isFinite(px) || !isFinite(py) || !isFinite(pz)) return;
 
   const newPos = { x: Math.round(px), y: Math.round(py), z: Math.round(pz) };
 
-  // Smooth update if already positioned
-  if (target.positioned) {
+  // Smooth update if already positioned (and not NaN)
+  if (target.positioned && isFinite(target.position.x)) {
     const alpha = 0.1;  // EMA smoothing
     target.position.x += alpha * (newPos.x - target.position.x);
     target.position.y += alpha * (newPos.y - target.position.y);
@@ -287,8 +294,25 @@ function trilaterate(targetId) {
   return { observers, position: { ...target.position } };
 }
 
+// Prune stale nodes (not seen in 10 seconds)
+function pruneStale() {
+  const now = Date.now();
+  const staleMs = 10000;
+  for (const [id, node] of nodes) {
+    if (node.isAnchor) continue;  // Never prune anchors
+    if (now - node.lastSeen > staleMs) {
+      nodes.delete(id);
+      // Also remove this node from other nodes' RSSI buffers
+      for (const [, other] of nodes) {
+        other.rssiFrom.delete(id);
+      }
+    }
+  }
+}
+
 // Run trilateration for all non-anchor nodes
 function updateAll() {
+  pruneStale();
   for (const [id, node] of nodes) {
     if (!node.isAnchor) {
       trilaterate(id);
@@ -547,9 +571,9 @@ async function run() {
   const { ReadlineParser } = require('@serialport/parser-readline');
 
   const port = new SerialPort({ path: SERIAL_PORT, baudRate: 115200 });
-  const parser = port.pipe(new ReadlineParser({ delimiter: '\\n' }));
+  const parser = port.pipe(new ReadlineParser({ delimiter: '\n' }));
 
-  port.on('open', () => console.log(`  Serial: connected\\n`));
+  port.on('open', () => console.log('  Serial: connected'));
   port.on('error', (err) => console.error(`  Serial error: ${err.message}`));
 
   parser.on('data', (line) => {
