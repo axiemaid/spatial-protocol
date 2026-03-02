@@ -446,7 +446,10 @@ async function refresh() {
       html += '<span class="name">'+role+' Node #'+n.id+'</span> ';
       html += '<span class="bar-bg"><span class="bar-fg" style="width:'+(n.certainty*120)+'px"></span></span> '+cert+'%';
       html += ' <span class="dim">'+age+'s ago</span><br>';
-      html += 'pos: ('+n.pos.join(', ')+') cm';
+      const col = Math.floor(n.pos[0]/100); const row = Math.floor(n.pos[1]/100);
+      let letter=''; let ln=col; if(ln<0){letter='?'}else{while(ln>=0){letter=String.fromCharCode(65+(ln%26))+letter;ln=Math.floor(ln/26)-1;}}
+      const cellRef = letter + (row+1);
+      html += '<b>'+cellRef+'</b> — ('+n.pos.join(', ')+') cm';
       for (const p of n.peers) {
         html += '<div class="peer-row">→ #'+p.peer+' '+p.dist+'cm rssi='+p.rssi+' n='+p.samples;
         if (p.consistency !== null) html += ' ✓'+(p.consistency*100).toFixed(0)+'%';
@@ -472,44 +475,64 @@ async function refresh() {
     const sx = v => mapL+(v-minX)/(maxX-minX)*mapW;
     const sy = v => mapT+(v-minY)/(maxY-minY)*mapH;
 
-    // Pick grid spacing: 100cm if range < 1500, else 200, else 500
-    const rangeX = maxX-minX, rangeY = maxY-minY;
-    const gridStep = Math.max(rangeX,rangeY) < 1500 ? 100 : Math.max(rangeX,rangeY) < 3000 ? 200 : 500;
+    // Square grid cells — 1m (100cm) per cell
+    // Columns: A, B, C, ... (X axis)
+    // Rows: 1, 2, 3, ... (Y axis)
+    // So a node at (350, 180) is in cell D2
+    const cellSize = 100; // 1 meter
 
-    // Grid lines
-    ctx.lineWidth=1;
-    ctx.font='9px monospace'; ctx.textAlign='center'; ctx.textBaseline='top';
-    for (let x=Math.ceil(minX/gridStep)*gridStep; x<=maxX; x+=gridStep) {
-      const px = sx(x);
-      const isMajor = x % (gridStep*2) === 0 || x === 0;
-      ctx.strokeStyle = x===0 ? '#333' : isMajor ? '#1e1e1e' : '#141414';
-      ctx.beginPath(); ctx.moveTo(px,mapT); ctx.lineTo(px,mapB); ctx.stroke();
-      // Label
-      ctx.fillStyle='#444';
-      ctx.fillText((x/100).toFixed(1)+'m', px, mapB+4);
+    // Grid cell range
+    const colStart = Math.floor(minX / cellSize);
+    const colEnd = Math.ceil(maxX / cellSize);
+    const rowStart = Math.floor(minY / cellSize);
+    const rowEnd = Math.ceil(maxY / cellSize);
+
+    // Recalculate bounds to snap to grid
+    const gMinX = colStart * cellSize, gMaxX = colEnd * cellSize;
+    const gMinY = rowStart * cellSize, gMaxY = rowEnd * cellSize;
+    const gsx = v => mapL + (v - gMinX) / (gMaxX - gMinX) * mapW;
+    const gsy = v => mapT + (v - gMinY) / (gMaxY - gMinY) * mapH;
+
+    // Override sx/sy to use grid-snapped bounds
+    const sxOld = sx, syOld = sy;
+    const sx2 = gsx, sy2 = gsy;
+
+    const colToLetter = c => { let s=''; let n=c-colStart; while(n>=0){s=String.fromCharCode(65+(n%26))+s; n=Math.floor(n/26)-1;} return s; };
+
+    // Draw grid cells
+    ctx.lineWidth = 1;
+    for (let c = colStart; c <= colEnd; c++) {
+      const px = gsx(c * cellSize);
+      ctx.strokeStyle = c === 0 ? '#444' : '#1a1a1a';
+      ctx.beginPath(); ctx.moveTo(px, mapT); ctx.lineTo(px, mapB); ctx.stroke();
     }
-    ctx.textAlign='right'; ctx.textBaseline='middle';
-    for (let y=Math.ceil(minY/gridStep)*gridStep; y<=maxY; y+=gridStep) {
-      const py = sy(y);
-      const isMajor = y % (gridStep*2) === 0 || y === 0;
-      ctx.strokeStyle = y===0 ? '#333' : isMajor ? '#1e1e1e' : '#141414';
-      ctx.beginPath(); ctx.moveTo(mapL,py); ctx.lineTo(mapR,py); ctx.stroke();
-      // Label
-      ctx.fillStyle='#444';
-      ctx.fillText((y/100).toFixed(1)+'m', mapL-4, py);
+    for (let r = rowStart; r <= rowEnd; r++) {
+      const py = gsy(r * cellSize);
+      ctx.strokeStyle = r === 0 ? '#444' : '#1a1a1a';
+      ctx.beginPath(); ctx.moveTo(mapL, py); ctx.lineTo(mapR, py); ctx.stroke();
     }
 
-    // Axes
-    if (minX<=0 && maxX>=0) { ctx.strokeStyle='#444'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(sx(0),mapT); ctx.lineTo(sx(0),mapB); ctx.stroke(); }
-    if (minY<=0 && maxY>=0) { ctx.strokeStyle='#444'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(mapL,sy(0)); ctx.lineTo(mapR,sy(0)); ctx.stroke(); }
+    // Column labels (letters, centered in each cell)
+    ctx.fillStyle = '#555'; ctx.font = '11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    for (let c = colStart; c < colEnd; c++) {
+      const cx = gsx((c + 0.5) * cellSize);
+      ctx.fillText(colToLetter(c), cx, mapB + 4);
+    }
 
-    // Scale bar (bottom right)
-    const scaleM = gridStep >= 200 ? 2 : 1;
-    const scalePx = (scaleM*100)/(maxX-minX)*mapW;
-    ctx.strokeStyle='#666'; ctx.lineWidth=2;
-    ctx.beginPath(); ctx.moveTo(mapR-scalePx-10, mapB-10); ctx.lineTo(mapR-10, mapB-10); ctx.stroke();
-    ctx.fillStyle='#666'; ctx.font='10px monospace'; ctx.textAlign='center'; ctx.textBaseline='bottom';
-    ctx.fillText(scaleM+'m', mapR-scalePx/2-10, mapB-14);
+    // Row labels (numbers, centered in each cell)
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    for (let r = rowStart; r < rowEnd; r++) {
+      const cy = gsy((r + 0.5) * cellSize);
+      ctx.fillText(String(r - rowStart + 1), mapL - 6, cy);
+    }
+
+    // Cell highlight on hover — show cell reference in stats
+    // (stored for node labels below)
+    function getCellRef(x, y) {
+      const c = Math.floor(x / cellSize);
+      const r = Math.floor(y / cellSize);
+      return colToLetter(c) + (r - rowStart + 1);
+    }
 
     // Connections
     for (const n of data) {
@@ -518,14 +541,14 @@ async function refresh() {
         const peer = data.find(d=>d.id===p.peer);
         if (!peer || !peer.positioned) continue;
         ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-        ctx.beginPath(); ctx.moveTo(sx(n.pos[0]),sy(n.pos[1])); ctx.lineTo(sx(peer.pos[0]),sy(peer.pos[1])); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(gsx(n.pos[0]),gsy(n.pos[1])); ctx.lineTo(gsx(peer.pos[0]),gsy(peer.pos[1])); ctx.stroke();
       }
     }
 
     // Nodes
     for (const n of data) {
       if (!n.positioned) continue;
-      const x=sx(n.pos[0]), y=sy(n.pos[1]);
+      const x=gsx(n.pos[0]), y=gsy(n.pos[1]);
       const r = n.anchor ? 10 : 6+n.certainty*6;
 
       // Certainty ring
@@ -539,13 +562,19 @@ async function refresh() {
       ctx.fillStyle = n.anchor ? '#00ff88' : 'rgba(0,136,255,'+(0.4+n.certainty*0.6)+')';
       ctx.fill();
 
+      // Node label with cell reference
+      const cell = getCellRef(n.pos[0], n.pos[1]);
       ctx.fillStyle='#fff'; ctx.font='11px monospace'; ctx.textAlign='center';
-      ctx.fillText('#'+n.id, x, y-r-4);
-      ctx.fillStyle='#666'; ctx.font='9px monospace';
+      ctx.fillText('#'+n.id, x, y-r-12);
+      ctx.fillStyle='#888'; ctx.font='9px monospace';
+      ctx.fillText(cell, x, y-r-2);
+      ctx.fillStyle='#555';
       ctx.fillText((n.certainty*100).toFixed(0)+'%', x, y+r+10);
     }
 
-    document.getElementById('stats').textContent = 'Nodes: '+data.length+' | '+new Date().toLocaleTimeString();
+    // Stats with grid info
+    const cellW = (colEnd-colStart), cellH = (rowEnd-rowStart);
+    document.getElementById('stats').textContent = 'Nodes: '+data.length+' | Grid: '+cellW+'×'+cellH+' (1m cells) | '+new Date().toLocaleTimeString();
   } catch(e) {}
 }
 setInterval(refresh, 500);
