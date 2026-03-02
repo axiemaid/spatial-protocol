@@ -392,7 +392,8 @@ function renderMap(data) {
       html += `<circle cx="${x}" cy="${y}" r="${nodeR}" fill="#00ffd5" filter="url(#glowAnchor)"/>`;
       const triY = y - nodeR * 2.8, triH = nodeR * 0.6;
       html += `<polygon points="${x},${triY} ${x-triH},${triY+triH} ${x+triH},${triY+triH}" fill="#00ffd5" opacity="0.8"/>`;
-      html += `<text x="${x}" y="${y-nodeR*3.2}" fill="#00ffd5" font-size="${fontSize}" font-weight="700" font-family="JetBrains Mono" text-anchor="middle">${n.id}</text>`;
+      html += `<text x="${x}" y="${y-nodeR*5.5}" fill="#00ffd5" font-size="${fontSize}" font-weight="700" font-family="JetBrains Mono" text-anchor="middle">${n.id}</text>`;
+      html += `<text x="${x}" y="${y-nodeR*5.5+fontSize*1.1}" fill="#00ffd5" font-size="${fontSize*0.75}" font-family="JetBrains Mono" text-anchor="middle" opacity="0.6">(${(n.pos[0]/100).toFixed(1)}, ${(n.pos[1]/100).toFixed(1)})</text>`;
       if (isSelected) html += `<circle cx="${x}" cy="${y}" r="${nodeR*3}" stroke="#ffffff" stroke-width="${gridStroke*0.5}" fill="none" opacity="0.3" stroke-dasharray="${nodeR} ${nodeR*0.5}"/>`;
       html += '</g>';
     } else {
@@ -412,7 +413,8 @@ function renderMap(data) {
         html += `<circle cx="${x}" cy="${y}" r="${ringR}" stroke="${strokeColor}" stroke-width="${gridStroke*1.2}" fill="none" stroke-dasharray="${dashVisible.toFixed(1)} ${(dashLen-dashVisible).toFixed(1)}" stroke-dashoffset="${dashLen*0.25}" transform="rotate(-90 ${x} ${y})"/>`;
       }
       html += `<circle cx="${x}" cy="${y}" r="${nodeR*0.6}" fill="${fill}" style="filter:drop-shadow(0 0 ${nodeR}px ${strokeColor})"/>`;
-      html += `<text x="${x}" y="${y-nodeR*2.8}" fill="${strokeColor}" font-size="${fontSize}" font-weight="700" font-family="JetBrains Mono" text-anchor="middle">${n.id}</text>`;
+      html += `<text x="${x}" y="${y-nodeR*5}" fill="${strokeColor}" font-size="${fontSize}" font-weight="700" font-family="JetBrains Mono" text-anchor="middle">${n.id}</text>`;
+      html += `<text x="${x}" y="${y-nodeR*5+fontSize*1.1}" fill="#ff8c3b" font-size="${fontSize*0.75}" font-family="JetBrains Mono" text-anchor="middle" opacity="0.6">(${(n.pos[0]/100).toFixed(1)}, ${(n.pos[1]/100).toFixed(1)})</text>`;
       if (isSelected) {
         html += `<text x="${x}" y="${y+ringR+fontSize*1.2}" fill="#5a9a9a" font-size="${fontSize*0.8}" font-family="JetBrains Mono" text-anchor="middle">${(cert*100).toFixed(1)}%</text>`;
         html += `<circle cx="${x}" cy="${y}" r="${nodeR*3}" stroke="#ffffff" stroke-width="${gridStroke*0.5}" fill="none" opacity="0.3" stroke-dasharray="${nodeR} ${nodeR*0.5}"/>`;
