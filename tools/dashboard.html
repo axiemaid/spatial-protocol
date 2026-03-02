@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SP1 MESH NETWORK</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;700&display=swap" rel="stylesheet">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #020c0c;
+  --panel: #061818;
+  --card: #040e0e;
+  --border: #0d2a2a;
+  --border-light: #0d3030;
+  --grid: #0a1a1a;
+  --text-dim: #1a3a3a;
+  --text-sub: #2a5a5a;
+  --text-label: #3a6a6a;
+  --text-muted: #4a7a7a;
+  --text-body: #7fb8b8;
+  --text-bright: #8acaca;
+  --accent: #00ffd5;
+  --touch: #ff3b6f;
+  --beacon: #3bf0ff;
+  --relay: #ffe13b;
+  --rssi: #b43bff;
+  --temp: #3bff7e;
+  --tx: #ff8c3b;
+  --econ: #ffe13b;
+}
+
+html, body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  overflow: hidden;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: var(--card); }
+::-webkit-scrollbar-thumb { background: var(--text-dim); border-radius: 2px; }
+
+/* === HEADER === */
+.header {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  z-index: 100;
+}
+.header-left { display: flex; align-items: center; gap: 10px; }
+.status-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--accent);
+  filter: drop-shadow(0 0 6px #00ffd580);
+}
+.header-title {
+  font-size: 14px; font-weight: 700; color: var(--accent);
+  letter-spacing: 0.12em;
+}
+.header-sub { font-size: 9px; color: var(--text-sub); }
+.header-right { display: flex; align-items: center; gap: 16px; }
+.header-stat { font-size: 9px; color: var(--text-label); }
+.badge {
+  font-size: 9px; font-weight: 700; letter-spacing: 0.1em;
+  padding: 2px 8px; border-radius: 3px;
+}
+.badge-live { color: var(--accent); background: #00ffd510; border: 1px solid #00ffd520; }
+.badge-sim { color: var(--econ); background: #ffe13b10; border: 1px solid #ffe13b20; }
+
+/* === LAYOUT === */
+.main {
+  display: flex;
+  height: calc(100vh - 44px - 32px);
+  position: relative;
+}
+
+/* === MAP === */
+.map-container {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  cursor: grab;
+  background: var(--bg);
+}
+.map-container:active { cursor: grabbing; }
+.map-svg {
+  width: 100%; height: 100%;
+  display: block;
+}
+
+/* === NODE PANEL === */
+.node-panel {
+  position: absolute;
+  right: 0; top: 0;
+  width: 320px; height: 100%;
+  background: #040e0eee;
+  border-left: 1px solid var(--border);
+  transform: translateX(320px);
+  transition: transform 0.2s ease;
+  overflow-y: auto;
+  padding: 16px;
+  z-index: 50;
+}
+.node-panel.open { transform: translateX(0); }
+.panel-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 12px;
+}
+.panel-title { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.panel-close {
+  color: var(--text-label); cursor: pointer; font-size: 18px;
+  background: none; border: none; font-family: inherit;
+}
+.panel-close:hover { color: var(--text-body); }
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border-light);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.card-label {
+  font-size: 9px; font-weight: 700; color: var(--text-sub);
+  letter-spacing: 0.15em; margin-bottom: 6px;
+}
+.card-value { font-size: 18px; font-weight: 700; color: var(--text-bright); }
+.card-sub { font-size: 9px; color: var(--text-label); margin-top: 2px; }
+.prop-row {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 4px 0;
+  border-bottom: 1px solid #0a1a1a;
+}
+.prop-row:last-child { border-bottom: none; }
+.prop-key { color: var(--text-muted); }
+.prop-val { font-weight: 700; }
+.prop-val.cert { color: var(--accent); }
+.prop-val.num { color: var(--text-bright); }
+
+/* === SIDEBAR NODE LIST === */
+.sidebar {
+  width: 240px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  padding: 8px;
+}
+.sidebar-label {
+  font-size: 9px; font-weight: 700; color: var(--text-sub);
+  letter-spacing: 0.15em; padding: 8px 8px 4px;
+}
+.node-item {
+  padding: 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  margin-bottom: 2px;
+  border-left: 2px solid transparent;
+}
+.node-item:hover { background: #0a1e1e; }
+.node-item.selected { background: #0a1e1e; }
+.node-item.anchor { border-left-color: var(--accent); }
+.node-item.peer { border-left-color: var(--beacon); }
+.node-item.unknown { border-left-color: var(--touch); opacity: 0.6; }
+.node-name { font-weight: 700; font-size: 11px; }
+.node-name.anchor-text { color: var(--accent); }
+.node-name.peer-text { color: var(--beacon); }
+.node-meta { font-size: 9px; color: var(--text-label); margin-top: 2px; }
+.cert-bar-bg {
+  width: 100%; height: 3px; background: #0a1a1a;
+  border-radius: 2px; margin-top: 4px;
+}
+.cert-bar-fg {
+  height: 3px; background: var(--accent); border-radius: 2px;
+  transition: width 0.5s;
+}
+
+/* === TICKER === */
+.ticker {
+  height: 32px;
+  background: #020c0cdd;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  gap: 16px;
+  overflow: hidden;
+}
+.ticker-label {
+  font-size: 8px; font-weight: 700; color: var(--text-sub);
+  letter-spacing: 0.15em; flex-shrink: 0;
+}
+.ticker-events {
+  display: flex; gap: 12px; overflow: hidden; flex: 1;
+}
+.ticker-event { font-size: 9px; color: var(--text-muted); white-space: nowrap; }
+.ticker-event .type { font-weight: 700; }
+.ticker-event .type.beacon { color: var(--beacon); }
+.ticker-event .type.rssi { color: var(--rssi); }
+.ticker-event .type.snap { color: var(--tx); }
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<div class="header">
+  <div class="header-left">
+    <div class="status-dot" id="statusDot"></div>
+    <span class="header-title">MESH NETWORK</span>
+    <span class="header-sub" id="connStatus">connecting...</span>
+  </div>
+  <div class="header-right">
+    <span class="header-stat" id="nodeCount">0 NODES</span>
+    <span class="header-stat" id="obsCount">0 OBS</span>
+    <span class="badge badge-live" id="modeBadge">● LIVE</span>
+  </div>
+</div>
+
+<!-- MAIN -->
+<div class="main">
+  <!-- SIDEBAR -->
+  <div class="sidebar" id="sidebar">
+    <div class="sidebar-label">ANCHORS</div>
+    <div id="anchorList"></div>
+    <div class="sidebar-label" style="margin-top:8px">PEERS</div>
+    <div id="peerList"></div>
+  </div>
+
+  <!-- MAP -->
+  <div class="map-container" id="mapContainer">
+    <svg class="map-svg" id="mapSvg"></svg>
+  </div>
+
+  <!-- NODE DETAIL PANEL -->
+  <div class="node-panel" id="nodePanel">
+    <div class="panel-header">
+      <div class="panel-title" id="panelTitle"></div>
+      <button class="panel-close" id="panelClose">×</button>
+    </div>
+    <div id="panelContent"></div>
+  </div>
+</div>
+
+<!-- TICKER -->
+<div class="ticker">
+  <span class="ticker-label">FEED</span>
+  <div class="ticker-events" id="tickerEvents"></div>
+</div>
+
+<script>
+const API = '/api/state';
+let selectedNode = null;
+let nodes = [];
+let obsTotal = 0;
+let events = [];
+let animFrame = 0;
+
+// Pan/zoom state
+let viewX = 0, viewY = 0, viewScale = 1;
+let isDragging = false, dragStartX = 0, dragStartY = 0, dragViewX = 0, dragViewY = 0;
+
+// --- Cell reference ---
+function getCellRef(x, y) {
+  const col = Math.floor(x / 100);
+  const row = Math.floor(y / 100);
+  let letter = '';
+  let n = col;
+  if (n < 0) return '?';
+  while (n >= 0) { letter = String.fromCharCode(65 + (n % 26)) + letter; n = Math.floor(n / 26) - 1; }
+  return letter + (row + 1);
+}
+
+// --- Sidebar ---
+function renderSidebar(data) {
+  const anchors = data.filter(n => n.anchor);
+  const peers = data.filter(n => !n.anchor);
+
+  document.getElementById('anchorList').innerHTML = anchors.map(n => {
+    const cell = getCellRef(n.pos[0], n.pos[1]);
+    const cls = 'node-item anchor' + (selectedNode === n.id ? ' selected' : '');
+    return `<div class="${cls}" onclick="selectNode(${n.id})">
+      <div class="node-name anchor-text">⚓ NODE ${n.id}</div>
+      <div class="node-meta">${cell} · (${n.pos.join(', ')}) cm</div>
+      <div class="cert-bar-bg"><div class="cert-bar-fg" style="width:100%"></div></div>
+    </div>`;
+  }).join('');
+
+  document.getElementById('peerList').innerHTML = peers.map(n => {
+    const cell = getCellRef(n.pos[0], n.pos[1]);
+    const cert = (n.certainty * 100).toFixed(1);
+    const cls = 'node-item peer' + (selectedNode === n.id ? ' selected' : '');
+    return `<div class="${cls}" onclick="selectNode(${n.id})">
+      <div class="node-name peer-text">📡 NODE ${n.id}</div>
+      <div class="node-meta">${cell} · ${cert}% · ${n.peers.length} peers</div>
+      <div class="cert-bar-bg"><div class="cert-bar-fg" style="width:${n.certainty*100}%"></div></div>
+    </div>`;
+  }).join('');
+}
+
+// --- Map (SVG) ---
+function renderMap(data) {
+  const svg = document.getElementById('mapSvg');
+  const rect = svg.getBoundingClientRect();
+  const W = rect.width, H = rect.height;
+  if (W === 0 || H === 0) return;
+
+  const positioned = data.filter(n => n.positioned);
+  if (positioned.length === 0) { svg.innerHTML = ''; return; }
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const n of positioned) {
+    minX = Math.min(minX, n.pos[0]); maxX = Math.max(maxX, n.pos[0]);
+    minY = Math.min(minY, n.pos[1]); maxY = Math.max(maxY, n.pos[1]);
+  }
+  const pad = 200;
+  minX -= pad; maxX += pad; minY -= pad; maxY += pad;
+
+  // Snap to 100cm grid
+  const cellSize = 100;
+  const colStart = Math.floor(minX / cellSize);
+  const colEnd = Math.ceil(maxX / cellSize);
+  const rowStart = Math.floor(minY / cellSize);
+  const rowEnd = Math.ceil(maxY / cellSize);
+  const cols = colEnd - colStart;
+  const rows = rowEnd - rowStart;
+
+  // Square cells
+  const maxCells = Math.max(cols, rows);
+  const cellPx = Math.min(W, H) / (maxCells + 1);
+  const ofsX = (W - cols * cellPx) / 2;
+  const ofsY = (H - rows * cellPx) / 2;
+
+  const sx = v => ofsX + (v - colStart * cellSize) / cellSize * cellPx;
+  const sy = v => ofsY + (v - rowStart * cellSize) / cellSize * cellPx;
+
+  const colLetter = c => { let s='',n=c-colStart; while(n>=0){s=String.fromCharCode(65+(n%26))+s;n=Math.floor(n/26)-1;} return s; };
+
+  animFrame++;
+
+  let html = '';
+
+  // Grid lines
+  for (let c = colStart; c <= colEnd; c++) {
+    const x = sx(c * cellSize);
+    html += `<line x1="${x}" y1="${ofsY}" x2="${x}" y2="${ofsY+rows*cellPx}" stroke="${c===0?'#0d2a2a':'#0a1a1a'}" stroke-width="0.5"/>`;
+  }
+  for (let r = rowStart; r <= rowEnd; r++) {
+    const y = sy(r * cellSize);
+    html += `<line x1="${ofsX}" y1="${y}" x2="${ofsX+cols*cellPx}" y2="${y}" stroke="${r===0?'#0d2a2a':'#0a1a1a'}" stroke-width="0.5"/>`;
+  }
+
+  // Column labels
+  for (let c = colStart; c < colEnd; c++) {
+    const x = sx((c + 0.5) * cellSize);
+    html += `<text x="${x}" y="${ofsY+rows*cellPx+16}" fill="#2a5a5a" font-size="10" font-family="JetBrains Mono" text-anchor="middle" letter-spacing="0.1em">${colLetter(c)}</text>`;
+  }
+  // Row labels
+  for (let r = rowStart; r < rowEnd; r++) {
+    const y = sy((r + 0.5) * cellSize);
+    html += `<text x="${ofsX-10}" y="${y+4}" fill="#2a5a5a" font-size="10" font-family="JetBrains Mono" text-anchor="end" letter-spacing="0.1em">${r-rowStart+1}</text>`;
+  }
+
+  // Links
+  for (const n of positioned) {
+    for (const p of n.peers) {
+      const peer = positioned.find(d => d.id === p.peer);
+      if (!peer) continue;
+      if (n.id > p.peer) continue; // draw once
+      const rssi = p.rssi || -80;
+      const opacity = Math.max(0.03, Math.min(0.35, (rssi + 80) / 60 * 0.35));
+      html += `<line x1="${sx(n.pos[0])}" y1="${sy(n.pos[1])}" x2="${sx(peer.pos[0])}" y2="${sy(peer.pos[1])}" stroke="#00ffd5" stroke-width="0.7" opacity="${opacity.toFixed(3)}"/>`;
+    }
+  }
+
+  // Nodes
+  for (const n of positioned) {
+    const x = sx(n.pos[0]), y = sy(n.pos[1]);
+    const isSelected = selectedNode === n.id;
+    const phase = n.id * 1.7;
+    const pulseR = n.anchor ? 19 + Math.sin(animFrame * 0.03 + phase) * 2 : 15 + Math.sin(animFrame * 0.03 + phase) * 1.5;
+
+    if (n.anchor) {
+      // Anchor node
+      const glow = 'filter="url(#glowAnchor)"';
+      html += `<g class="node-g" onclick="selectNode(${n.id})" style="cursor:pointer">`;
+      // Pulse ring
+      html += `<circle cx="${x}" cy="${y}" r="${pulseR}" stroke="#00ffd5" stroke-width="0.4" fill="none" opacity="0.15"/>`;
+      // Certainty ring (full)
+      html += `<circle cx="${x}" cy="${y}" r="14" stroke="#00ffd5" stroke-width="2" fill="none"/>`;
+      // Core
+      html += `<circle cx="${x}" cy="${y}" r="8" fill="#00ffd5" ${glow}/>`;
+      // Triangle marker
+      html += `<polygon points="${x},${y-22} ${x-4},${y-17} ${x+4},${y-17}" fill="#00ffd5" opacity="0.8"/>`;
+      // Label
+      html += `<text x="${x}" y="${y-26}" fill="#00ffd5" font-size="10" font-weight="700" font-family="JetBrains Mono" text-anchor="middle" letter-spacing="0.1em">${n.id}</text>`;
+      // Selection ring
+      if (isSelected) html += `<circle cx="${x}" cy="${y}" r="24" stroke="#ffffff" stroke-width="0.5" fill="none" opacity="0.3" stroke-dasharray="4 4"/>`;
+      html += '</g>';
+    } else {
+      // Peer node
+      const cert = n.certainty || 0;
+      const opacity = 0.35 + cert * 0.65;
+      const hue = 170 + cert * 10;
+      const fill = `hsla(${hue}, 80%, ${50+cert*15}%, ${opacity})`;
+      const strokeColor = `hsla(${hue}, 80%, ${50+cert*15}%, 0.8)`;
+      const ringR = 10 + cert * 6;
+      const dashLen = 2 * Math.PI * ringR;
+      const dashVisible = dashLen * cert;
+      const glowSize = 6 + cert * 8;
+
+      html += `<g class="node-g" onclick="selectNode(${n.id})" style="cursor:pointer">`;
+      // Pulse ring
+      html += `<circle cx="${x}" cy="${y}" r="${pulseR}" stroke="${strokeColor}" stroke-width="0.3" fill="none" opacity="0.1"/>`;
+      // Certainty arc
+      if (cert > 0.01) {
+        html += `<circle cx="${x}" cy="${y}" r="${ringR}" stroke="${strokeColor}" stroke-width="1.2" fill="none" stroke-dasharray="${dashVisible.toFixed(1)} ${(dashLen-dashVisible).toFixed(1)}" stroke-dashoffset="${dashLen*0.25}" transform="rotate(-90 ${x} ${y})"/>`;
+      }
+      // Core
+      html += `<circle cx="${x}" cy="${y}" r="5" fill="${fill}" style="filter:drop-shadow(0 0 ${glowSize}px ${strokeColor})"/>`;
+      // Label on hover / selected
+      if (isSelected) {
+        html += `<text x="${x}" y="${y-14}" fill="${strokeColor}" font-size="10" font-weight="700" font-family="JetBrains Mono" text-anchor="middle">${n.id}</text>`;
+        html += `<text x="${x}" y="${y+ringR+12}" fill="#3a6a6a" font-size="8" font-family="JetBrains Mono" text-anchor="middle">${(cert*100).toFixed(1)}%</text>`;
+        html += `<circle cx="${x}" cy="${y}" r="24" stroke="#ffffff" stroke-width="0.5" fill="none" opacity="0.3" stroke-dasharray="4 4"/>`;
+      }
+      html += '</g>';
+    }
+  }
+
+  // Scale indicator (bottom-left)
+  const scaleX1 = ofsX + 10;
+  const scaleY1 = ofsY + rows * cellPx - 10;
+  html += `<line x1="${scaleX1}" y1="${scaleY1}" x2="${scaleX1+cellPx}" y2="${scaleY1}" stroke="#3a6a6a" stroke-width="1.5" opacity="0.3"/>`;
+  html += `<text x="${scaleX1+cellPx/2}" y="${scaleY1-6}" fill="#5a8a8a" font-size="9" font-family="JetBrains Mono" text-anchor="middle" opacity="0.3">~1m</text>`;
+
+  // SVG defs for glow filters
+  const defs = `<defs>
+    <filter id="glowAnchor" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feFlood flood-color="#00ffd5" flood-opacity="0.5"/>
+      <feComposite in2="blur" operator="in"/>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>`;
+
+  svg.innerHTML = defs + html;
+}
+
+// --- Node Detail Panel ---
+function selectNode(id) {
+  if (selectedNode === id) { closePanel(); return; }
+  selectedNode = id;
+  document.getElementById('nodePanel').classList.add('open');
+  renderPanel();
+}
+
+function closePanel() {
+  selectedNode = null;
+  document.getElementById('nodePanel').classList.remove('open');
+}
+
+function renderPanel() {
+  const n = nodes.find(d => d.id === selectedNode);
+  if (!n) return;
+
+  const color = n.anchor ? 'var(--accent)' : 'var(--beacon)';
+  const role = n.anchor ? 'ANCHOR' : 'PEER';
+  const cell = getCellRef(n.pos[0], n.pos[1]);
+  const badgeCls = n.anchor ? 'badge-live' : '';
+
+  document.getElementById('panelTitle').innerHTML =
+    `<span style="width:10px;height:10px;border-radius:50%;background:${color};display:inline-block;filter:drop-shadow(0 0 4px ${color})"></span>
+     <span style="color:${color}">NODE ${n.id}</span>`;
+
+  let html = '';
+
+  // Role badge
+  html += `<div style="margin-bottom:12px"><span class="badge" style="color:${color};background:${color}10;border:1px solid ${color}20">${role}</span></div>`;
+
+  // Position card
+  html += `<div class="card">
+    <div class="card-label">POSITION</div>
+    <div class="card-value">${cell}</div>
+    <div class="card-sub">(${n.pos.join(', ')}) — centimeters from origin</div>
+  </div>`;
+
+  // Properties card
+  html += `<div class="card"><div class="card-label">PROPERTIES</div>`;
+  html += `<div class="prop-row"><span class="prop-key">certainty</span><span class="prop-val cert">${(n.certainty*100).toFixed(1)}%</span></div>`;
+  html += `<div class="prop-row"><span class="prop-key">peers</span><span class="prop-val num">${n.peers.length}</span></div>`;
+  html += `<div class="prop-row"><span class="prop-key">positioned</span><span class="prop-val num">${n.positioned}</span></div>`;
+  html += `<div class="prop-row"><span class="prop-key">pos history</span><span class="prop-val num">${n.posHistoryLen}</span></div>`;
+  const age = ((Date.now() - n.lastSeen) / 1000).toFixed(0);
+  html += `<div class="prop-row"><span class="prop-key">last seen</span><span class="prop-val num">${age}s ago</span></div>`;
+  html += `</div>`;
+
+  // Peers card
+  if (n.peers.length > 0) {
+    html += `<div class="card"><div class="card-label">PEER OBSERVATIONS</div>`;
+    for (const p of n.peers) {
+      const consist = p.consistency !== null ? `${(p.consistency*100).toFixed(0)}%` : '—';
+      html += `<div class="prop-row">
+        <span class="prop-key">#${p.peer} · ${p.dist}cm</span>
+        <span style="font-size:9px">
+          <span style="color:var(--rssi)">${p.rssi}dBm</span>
+          <span style="color:var(--text-label)">n=${p.samples}</span>
+          <span style="color:var(--accent)">✓${consist}</span>
+        </span>
+      </div>`;
+    }
+    html += `</div>`;
+  }
+
+  document.getElementById('panelContent').innerHTML = html;
+}
+
+document.getElementById('panelClose').onclick = closePanel;
+
+// --- Ticker ---
+function addEvent(type, from, to, rssi) {
+  events.unshift({ type, from, to, rssi, time: Date.now() });
+  if (events.length > 30) events.pop();
+}
+
+function renderTicker() {
+  const el = document.getElementById('tickerEvents');
+  el.innerHTML = events.slice(0, 15).map((e, i) => {
+    const opacity = Math.max(0.2, 1 - i * 0.06);
+    const typeClass = e.type === 'beacon' ? 'beacon' : e.type === 'rssi' ? 'rssi' : 'snap';
+    return `<span class="ticker-event" style="opacity:${opacity}"><span class="type ${typeClass}">${e.type.toUpperCase()}</span> ${e.from}→${e.to} ${e.rssi||''}</span>`;
+  }).join('');
+}
+
+// --- Main refresh loop ---
+let lastState = null;
+
+async function refresh() {
+  try {
+    const res = await fetch(API);
+    const data = await res.json();
+    nodes = data;
+
+    // Header stats
+    document.getElementById('nodeCount').textContent = data.length + ' NODES';
+    document.getElementById('connStatus').textContent = 'connected · ' + new Date().toLocaleTimeString();
+
+    // Generate events from peer data changes
+    for (const n of data) {
+      for (const p of n.peers) {
+        if (p.samples > 0 && Math.random() < 0.1) {
+          addEvent('rssi', n.id, p.peer, p.rssi.toFixed(0));
+        }
+      }
+    }
+
+    renderSidebar(data);
+    renderMap(data);
+    renderTicker();
+    if (selectedNode) renderPanel();
+
+    lastState = data;
+  } catch (e) {
+    document.getElementById('connStatus').textContent = 'disconnected';
+    document.getElementById('statusDot').style.background = '#ff3b6f';
+    document.getElementById('statusDot').style.filter = 'drop-shadow(0 0 6px #ff3b6f80)';
+  }
+}
+
+setInterval(refresh, 500);
+refresh();
+
+// Animation loop for pulse rings
+function animate() {
+  if (nodes.length > 0) renderMap(nodes);
+  requestAnimationFrame(animate);
+}
+// Throttle animation to ~20fps
+let lastAnim = 0;
+function animLoop(ts) {
+  if (ts - lastAnim > 50) {
+    lastAnim = ts;
+    if (nodes.length > 0) renderMap(nodes);
+  }
+  requestAnimationFrame(animLoop);
+}
+requestAnimationFrame(animLoop);
+</script>
+</body></html>

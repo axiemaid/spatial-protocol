@@ -400,7 +400,8 @@ function getState() {
   return state.sort((a, b) => (b.anchor ? 1 : 0) - (a.anchor ? 1 : 0) || a.id - b.id);
 }
 
-const HTML = `<!DOCTYPE html>
+const HTML = fs.readFileSync(path.join(__dirname, 'dashboard.html'), 'utf8');
+const _UNUSED = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>SP1 Mesh</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -424,7 +425,7 @@ canvas { background: #0a0a0a; border: 1px solid #222; border-radius: 8px; }
 <h1>🛰 SP1 MESH — SPATIAL LOCALIZATION</h1>
 <div class="grid">
   <div class="panel" id="nodes-panel"><div id="nodes">connecting...</div></div>
-  <div class="panel"><canvas id="map" width="540" height="520"></canvas>
+  <div class="panel"><canvas id="map" width="700" height="700"></canvas>
     <div class="stats" id="stats"></div>
   </div>
 </div>
@@ -462,7 +463,7 @@ async function refresh() {
     // 2D map
     const c = document.getElementById('map');
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#0a0a0a'; ctx.fillRect(0,0,540,520);
+    ctx.fillStyle = '#0a0a0a'; ctx.fillRect(0,0,700,700);
     if (data.length === 0) return;
 
     let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
@@ -470,32 +471,28 @@ async function refresh() {
     const pad=100; minX-=pad; maxX+=pad; minY-=pad; maxY+=pad;
     if (maxX===minX) { minX-=100; maxX+=100; }
     if (maxY===minY) { minY-=100; maxY+=100; }
-    const mapL=50, mapR=490, mapT=30, mapB=470;
-    const mapW=mapR-mapL, mapH=mapB-mapT;
-    const sx = v => mapL+(v-minX)/(maxX-minX)*mapW;
-    const sy = v => mapT+(v-minY)/(maxY-minY)*mapH;
-
     // Square grid cells — 1m (100cm) per cell
-    // Columns: A, B, C, ... (X axis)
-    // Rows: 1, 2, 3, ... (Y axis)
-    // So a node at (350, 180) is in cell D2
-    const cellSize = 100; // 1 meter
-
-    // Grid cell range
+    const cellSize = 100;
     const colStart = Math.floor(minX / cellSize);
     const colEnd = Math.ceil(maxX / cellSize);
     const rowStart = Math.floor(minY / cellSize);
     const rowEnd = Math.ceil(maxY / cellSize);
+
+    const mapL=50, mapT=30;
+    const cols = colEnd - colStart;
+    const rows = rowEnd - rowStart;
+    const maxCells = Math.max(cols, rows, 1);
+    const cellPx = Math.floor(600 / maxCells);
+    const mapW = cols * cellPx;
+    const mapH = rows * cellPx;
+    const mapR = mapL + mapW;
+    const mapB = mapT + mapH;
 
     // Recalculate bounds to snap to grid
     const gMinX = colStart * cellSize, gMaxX = colEnd * cellSize;
     const gMinY = rowStart * cellSize, gMaxY = rowEnd * cellSize;
     const gsx = v => mapL + (v - gMinX) / (gMaxX - gMinX) * mapW;
     const gsy = v => mapT + (v - gMinY) / (gMaxY - gMinY) * mapH;
-
-    // Override sx/sy to use grid-snapped bounds
-    const sxOld = sx, syOld = sy;
-    const sx2 = gsx, sy2 = gsy;
 
     const colToLetter = c => { let s=''; let n=c-colStart; while(n>=0){s=String.fromCharCode(65+(n%26))+s; n=Math.floor(n/26)-1;} return s; };
 
@@ -579,7 +576,7 @@ async function refresh() {
 }
 setInterval(refresh, 500);
 refresh();
-</script></body></html>`;
+</script></body></html>`;  // end _UNUSED
 
 function startWeb() {
   const server = http.createServer((req, res) => {
