@@ -147,7 +147,7 @@ html, body {
 
 /* === SIDEBAR NODE LIST === */
 .sidebar {
-  width: 240px;
+  width: 280px;
   background: var(--panel);
   border-right: 1px solid var(--border);
   overflow-y: auto;
@@ -181,6 +181,15 @@ html, body {
   height: 3px; background: var(--accent); border-radius: 2px;
   transition: width 0.5s;
 }
+.node-peers { margin-top: 6px; padding-top: 4px; border-top: 1px solid #0a1a1a; }
+.peer-obs {
+  font-size: 9px; padding: 2px 0;
+  display: flex; gap: 6px; align-items: center;
+}
+.peer-obs-id { color: var(--text-body); font-weight: 700; min-width: 24px; }
+.peer-obs-dist { color: var(--text-muted); min-width: 48px; }
+.peer-obs-rssi { color: var(--rssi); min-width: 48px; }
+.peer-obs-consist { color: var(--accent); }
 
 /* === TICKER === */
 .ticker {
@@ -285,22 +294,40 @@ function renderSidebar(data) {
   document.getElementById('anchorList').innerHTML = anchors.map(n => {
     const cell = getCellRef(n.pos[0], n.pos[1]);
     const cls = 'node-item anchor' + (selectedNode === n.id ? ' selected' : '');
-    return `<div class="${cls}" onclick="selectNode(${n.id})">
+    let html = `<div class="${cls}" onclick="selectNode(${n.id})">
       <div class="node-name anchor-text">⚓ NODE ${n.id}</div>
       <div class="node-meta">${cell} · (${n.pos.join(', ')}) cm</div>
-      <div class="cert-bar-bg"><div class="cert-bar-fg" style="width:100%"></div></div>
-    </div>`;
+      <div class="cert-bar-bg"><div class="cert-bar-fg" style="width:100%"></div></div>`;
+    if (n.peers.length > 0) {
+      html += `<div class="node-peers">`;
+      for (const p of n.peers) {
+        const consist = p.consistency !== null ? (p.consistency*100).toFixed(0) : '—';
+        html += `<div class="peer-obs"><span class="peer-obs-id">#${p.peer}</span> <span class="peer-obs-dist">${p.dist}cm</span> <span class="peer-obs-rssi">${p.rssi}dBm</span> <span class="peer-obs-consist">✓${consist}%</span></div>`;
+      }
+      html += `</div>`;
+    }
+    html += `</div>`;
+    return html;
   }).join('');
 
   document.getElementById('peerList').innerHTML = peers.map(n => {
     const cell = getCellRef(n.pos[0], n.pos[1]);
     const cert = (n.certainty * 100).toFixed(1);
     const cls = 'node-item peer' + (selectedNode === n.id ? ' selected' : '');
-    return `<div class="${cls}" onclick="selectNode(${n.id})">
+    let html = `<div class="${cls}" onclick="selectNode(${n.id})">
       <div class="node-name peer-text">📡 NODE ${n.id}</div>
       <div class="node-meta">${cell} · ${cert}% · ${n.peers.length} peers</div>
-      <div class="cert-bar-bg"><div class="cert-bar-fg" style="width:${n.certainty*100}%"></div></div>
-    </div>`;
+      <div class="cert-bar-bg"><div class="cert-bar-fg" style="width:${n.certainty*100}%"></div></div>`;
+    if (n.peers.length > 0) {
+      html += `<div class="node-peers">`;
+      for (const p of n.peers) {
+        const consist = p.consistency !== null ? (p.consistency*100).toFixed(0) : '—';
+        html += `<div class="peer-obs"><span class="peer-obs-id">#${p.peer}</span> <span class="peer-obs-dist">${p.dist}cm</span> <span class="peer-obs-rssi">${p.rssi}dBm</span> <span class="peer-obs-consist">✓${consist}%</span></div>`;
+      }
+      html += `</div>`;
+    }
+    html += `</div>`;
+    return html;
   }).join('');
 }
 
