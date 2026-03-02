@@ -162,14 +162,9 @@ html, body {
   padding: 10px 12px; border-radius: 6px; cursor: pointer; margin-bottom: 6px;
   border: 1px solid transparent; transition: background 0.15s, border-color 0.15s;
 }
-.node-item:hover { background: #0a1e1e; }
-.node-item.selected { background: #0a1e1e; }
 .node-item.anchor { background: #00ffd508; border-color: #00ffd515; }
 .node-item.anchor:hover { background: #00ffd512; border-color: #00ffd525; }
-.node-item.anchor.selected { background: #00ffd512; border-color: #00ffd530; }
 .node-item.peer { background: #ff8c3b08; border-color: #ff8c3b15; }
-.node-item.peer:hover { background: #ff8c3b12; border-color: #ff8c3b25; }
-.node-item.peer.selected { background: #ff8c3b12; border-color: #ff8c3b30; }
 .node-item.unknown { opacity: 0.6; }
 .node-name { font-weight: 700; font-size: 13px; }
 .node-name.anchor-text { color: var(--accent); }
@@ -178,7 +173,10 @@ html, body {
 .cert-bar-bg { width: 100%; height: 3px; background: #0d1e1e; border-radius: 2px; margin-top: 6px; }
 .cert-bar-fg { height: 3px; border-radius: 2px; transition: width 0.5s; }
 .node-item.peer .cert-bar-fg { background: #b8692a; }
-.node-peers { margin-top: 8px; padding-top: 6px; border-top: 1px solid #0d1e1e; }
+.node-peers { margin-top: 8px; padding-top: 6px; border-top: 1px solid #0d1e1e; display: none; }
+.node-peers.open { display: block; }
+.peer-toggle { font-size: 10px; color: var(--text-sub); cursor: pointer; margin-top: 4px; }
+.peer-toggle:hover { color: var(--text-label); }
 .peer-obs { font-size: 11px; padding: 2px 0; display: flex; gap: 8px; align-items: center; }
 .peer-obs-id { color: var(--text-body); font-weight: 700; min-width: 24px; }
 .peer-obs-dist { color: var(--text-muted); min-width: 48px; }
@@ -209,7 +207,6 @@ html, body {
   </div>
   <div class="header-right">
     <span class="header-stat" id="nodeCount">0 NODES</span>
-    <span class="badge badge-live" id="modeBadge">● LIVE</span>
   </div>
 </div>
 
@@ -229,13 +226,7 @@ html, body {
     <svg class="map-svg" id="mapSvg"></svg>
   </div>
 
-  <div class="node-panel" id="nodePanel">
-    <div class="panel-header">
-      <div class="panel-title" id="panelTitle"></div>
-      <button class="panel-close" id="panelClose">×</button>
-    </div>
-    <div id="panelContent"></div>
-  </div>
+  <!-- node panel removed -->
 </div>
 
 <div class="ticker">
@@ -248,6 +239,7 @@ const API = '/api/state';
 let selectedNode = null;
 let nodes = [];
 let events = [];
+const expandedAnchors = new Set();
 let animFrame = 0;
 
 // Pan/zoom in world-cm coordinates
@@ -290,11 +282,15 @@ function renderSidebar(data) {
   document.getElementById('anchorList').innerHTML = anchors.map(n => {
     const coord = getCoordLabel(n.pos[0], n.pos[1]);
     const cls = 'node-item anchor' + (selectedNode === n.id ? ' selected' : '');
-    let html = `<div class="${cls}" onclick="selectNode(${n.id})">
-      <div class="node-name anchor-text">⚓ NODE ${n.id}</div>
+    const isOpen = expandedAnchors.has(n.id);
+    let html = `<div class="${cls}" onclick="toggleAnchorPeers(${n.id})" style="cursor:pointer">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div class="node-name anchor-text">⚓ NODE ${n.id}</div>
+        <span style="font-size:10px;color:var(--text-sub)">${isOpen ? '▾' : '▸'} ${n.peers.length} peers</span>
+      </div>
       <div class="node-meta">${coord}</div>`;
     if (n.peers.length > 0) {
-      html += `<div class="node-peers">`;
+      html += `<div class="node-peers${isOpen ? ' open' : ''}">`;
       for (const p of n.peers) {
         const consist = p.consistency !== null ? (p.consistency*100).toFixed(0) : '—';
         html += `<div class="peer-obs"><span class="peer-obs-id">#${p.peer}</span> <span class="peer-obs-dist">${p.dist}cm</span> <span class="peer-obs-rssi">${p.rssi}dBm</span> <span class="peer-obs-consist">✓${consist}%</span></div>`;
@@ -308,13 +304,13 @@ function renderSidebar(data) {
   document.getElementById('peerList').innerHTML = peers.map(n => {
     const coord = getCoordLabel(n.pos[0], n.pos[1]);
     const cert = (n.certainty * 100).toFixed(1);
-    const cls = 'node-item peer' + (selectedNode === n.id ? ' selected' : '');
-    let html = `<div class="${cls}" onclick="selectNode(${n.id})">
+    const cls = 'node-item peer';
+    let html = `<div class="${cls}">
       <div class="node-name peer-text">📡 NODE ${n.id}</div>
       <div class="node-meta">${coord} · ${cert}% certainty</div>
       <div class="cert-bar-bg"><div class="cert-bar-fg" style="width:${n.certainty*100}%"></div></div>`;
     if (n.peers.length > 0) {
-      html += `<div class="node-peers">`;
+      html += `<div class="node-peers open">`;
       for (const p of n.peers) {
         const consist = p.consistency !== null ? (p.consistency*100).toFixed(0) : '—';
         html += `<div class="peer-obs"><span class="peer-obs-id">#${p.peer}</span> <span class="peer-obs-dist">${p.dist}cm</span> <span class="peer-obs-rssi">${p.rssi}dBm</span> <span class="peer-obs-consist">✓${consist}%</span></div>`;
@@ -482,50 +478,13 @@ function renderMap(data) {
 }
 
 // --- Node Detail Panel ---
-function selectNode(id) {
-  if (selectedNode === id) { closePanel(); return; }
-  selectedNode = id;
-  document.getElementById('nodePanel').classList.add('open');
-  renderPanel();
+function toggleAnchorPeers(id) {
+  if (expandedAnchors.has(id)) expandedAnchors.delete(id);
+  else expandedAnchors.add(id);
+  renderSidebar(nodes);
 }
-function closePanel() {
-  selectedNode = null;
-  document.getElementById('nodePanel').classList.remove('open');
-}
-function renderPanel() {
-  const n = nodes.find(d => d.id === selectedNode);
-  if (!n) return;
-  const color = n.anchor ? 'var(--accent)' : 'var(--beacon)';
-  const role = n.anchor ? 'ANCHOR' : 'PEER';
-  const coord = getCoordLabel(n.pos[0], n.pos[1]);
 
-  document.getElementById('panelTitle').innerHTML =
-    `<span style="width:10px;height:10px;border-radius:50%;background:${color};display:inline-block;filter:drop-shadow(0 0 4px ${color})"></span>
-     <span style="color:${color}">NODE ${n.id}</span>`;
-
-  let html = '';
-  html += `<div style="margin-bottom:12px"><span class="badge" style="color:${color};background:${color}10;border:1px solid ${color}20">${role}</span></div>`;
-  html += `<div class="card"><div class="card-label">POSITION</div><div class="card-value">${coord}</div><div class="card-sub">${n.pos.join(', ')} cm from origin</div></div>`;
-  html += `<div class="card"><div class="card-label">PROPERTIES</div>`;
-  html += `<div class="prop-row"><span class="prop-key">certainty</span><span class="prop-val cert">${(n.certainty*100).toFixed(1)}%</span></div>`;
-  html += `<div class="prop-row"><span class="prop-key">peers</span><span class="prop-val num">${n.peers.length}</span></div>`;
-  html += `<div class="prop-row"><span class="prop-key">positioned</span><span class="prop-val num">${n.positioned}</span></div>`;
-  html += `<div class="prop-row"><span class="prop-key">pos history</span><span class="prop-val num">${n.posHistoryLen}</span></div>`;
-  const age = ((Date.now() - n.lastSeen) / 1000).toFixed(0);
-  html += `<div class="prop-row"><span class="prop-key">last seen</span><span class="prop-val num">${age}s ago</span></div>`;
-  html += `</div>`;
-
-  if (n.peers.length > 0) {
-    html += `<div class="card"><div class="card-label">PEER OBSERVATIONS</div>`;
-    for (const p of n.peers) {
-      const consist = p.consistency !== null ? `${(p.consistency*100).toFixed(0)}%` : '—';
-      html += `<div class="prop-row"><span class="prop-key">#${p.peer} · ${p.dist}cm</span><span style="font-size:9px"><span style="color:var(--rssi)">${p.rssi}dBm</span> <span style="color:var(--text-label)">n=${p.samples}</span> <span style="color:var(--accent)">✓${consist}</span></span></div>`;
-    }
-    html += `</div>`;
-  }
-  document.getElementById('panelContent').innerHTML = html;
-}
-document.getElementById('panelClose').onclick = closePanel;
+function selectNode(id) {} // no-op, kept for SVG onclick compatibility
 
 // --- Ticker ---
 function addEvent(type, from, to, rssi) {
@@ -556,7 +515,6 @@ async function refresh() {
     renderSidebar(data);
     renderMap(data);
     renderTicker();
-    if (selectedNode) renderPanel();
   } catch (e) {
     document.getElementById('connStatus').textContent = 'disconnected';
     document.getElementById('statusDot').style.background = '#ff3b6f';
