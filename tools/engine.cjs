@@ -424,7 +424,7 @@ canvas { background: #0a0a0a; border: 1px solid #222; border-radius: 8px; }
 <h1>🛰 SP1 MESH — SPATIAL LOCALIZATION</h1>
 <div class="grid">
   <div class="panel" id="nodes-panel"><div id="nodes">connecting...</div></div>
-  <div class="panel"><canvas id="map" width="500" height="500"></canvas>
+  <div class="panel"><canvas id="map" width="540" height="520"></canvas>
     <div class="stats" id="stats"></div>
   </div>
 </div>
@@ -459,7 +459,7 @@ async function refresh() {
     // 2D map
     const c = document.getElementById('map');
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#0a0a0a'; ctx.fillRect(0,0,500,500);
+    ctx.fillStyle = '#0a0a0a'; ctx.fillRect(0,0,540,520);
     if (data.length === 0) return;
 
     let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
@@ -467,13 +467,49 @@ async function refresh() {
     const pad=100; minX-=pad; maxX+=pad; minY-=pad; maxY+=pad;
     if (maxX===minX) { minX-=100; maxX+=100; }
     if (maxY===minY) { minY-=100; maxY+=100; }
-    const sx = v => 30+(v-minX)/(maxX-minX)*440;
-    const sy = v => 30+(v-minY)/(maxY-minY)*440;
+    const mapL=50, mapR=490, mapT=30, mapB=470;
+    const mapW=mapR-mapL, mapH=mapB-mapT;
+    const sx = v => mapL+(v-minX)/(maxX-minX)*mapW;
+    const sy = v => mapT+(v-minY)/(maxY-minY)*mapH;
 
-    // Grid
-    ctx.strokeStyle='#181818'; ctx.lineWidth=1;
-    for (let x=Math.ceil(minX/100)*100; x<=maxX; x+=100) { ctx.beginPath(); ctx.moveTo(sx(x),30); ctx.lineTo(sx(x),470); ctx.stroke(); }
-    for (let y=Math.ceil(minY/100)*100; y<=maxY; y+=100) { ctx.beginPath(); ctx.moveTo(30,sy(y)); ctx.lineTo(470,sy(y)); ctx.stroke(); }
+    // Pick grid spacing: 100cm if range < 1500, else 200, else 500
+    const rangeX = maxX-minX, rangeY = maxY-minY;
+    const gridStep = Math.max(rangeX,rangeY) < 1500 ? 100 : Math.max(rangeX,rangeY) < 3000 ? 200 : 500;
+
+    // Grid lines
+    ctx.lineWidth=1;
+    ctx.font='9px monospace'; ctx.textAlign='center'; ctx.textBaseline='top';
+    for (let x=Math.ceil(minX/gridStep)*gridStep; x<=maxX; x+=gridStep) {
+      const px = sx(x);
+      const isMajor = x % (gridStep*2) === 0 || x === 0;
+      ctx.strokeStyle = x===0 ? '#333' : isMajor ? '#1e1e1e' : '#141414';
+      ctx.beginPath(); ctx.moveTo(px,mapT); ctx.lineTo(px,mapB); ctx.stroke();
+      // Label
+      ctx.fillStyle='#444';
+      ctx.fillText((x/100).toFixed(1)+'m', px, mapB+4);
+    }
+    ctx.textAlign='right'; ctx.textBaseline='middle';
+    for (let y=Math.ceil(minY/gridStep)*gridStep; y<=maxY; y+=gridStep) {
+      const py = sy(y);
+      const isMajor = y % (gridStep*2) === 0 || y === 0;
+      ctx.strokeStyle = y===0 ? '#333' : isMajor ? '#1e1e1e' : '#141414';
+      ctx.beginPath(); ctx.moveTo(mapL,py); ctx.lineTo(mapR,py); ctx.stroke();
+      // Label
+      ctx.fillStyle='#444';
+      ctx.fillText((y/100).toFixed(1)+'m', mapL-4, py);
+    }
+
+    // Axes
+    if (minX<=0 && maxX>=0) { ctx.strokeStyle='#444'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(sx(0),mapT); ctx.lineTo(sx(0),mapB); ctx.stroke(); }
+    if (minY<=0 && maxY>=0) { ctx.strokeStyle='#444'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(mapL,sy(0)); ctx.lineTo(mapR,sy(0)); ctx.stroke(); }
+
+    // Scale bar (bottom right)
+    const scaleM = gridStep >= 200 ? 2 : 1;
+    const scalePx = (scaleM*100)/(maxX-minX)*mapW;
+    ctx.strokeStyle='#666'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(mapR-scalePx-10, mapB-10); ctx.lineTo(mapR-10, mapB-10); ctx.stroke();
+    ctx.fillStyle='#666'; ctx.font='10px monospace'; ctx.textAlign='center'; ctx.textBaseline='bottom';
+    ctx.fillText(scaleM+'m', mapR-scalePx/2-10, mapB-14);
 
     // Connections
     for (const n of data) {
