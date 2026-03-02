@@ -251,7 +251,7 @@ let events = [];
 let animFrame = 0;
 
 // Pan/zoom in world-cm coordinates
-let panX = 400, panY = 400, zoom = 1;
+let panX = 500, panY = 500, zoom = 1.2;
 let hasAutoCentered = false;
 let isDragging = false, dragStartX = 0, dragStartY = 0, panStartX = 0, panStartY = 0;
 
@@ -389,18 +389,14 @@ function renderMap(data) {
 
   // Grid — 1m cells
   const cellSize = 100;
-  const colStart = Math.max(0, Math.floor(vbX / cellSize));
+  const colStart = Math.floor(vbX / cellSize);
   const colEnd = Math.max(colStart + 1, Math.ceil((vbX + vW) / cellSize));
-  const rowStart = Math.max(0, Math.floor(vbY / cellSize));
+  const rowStart = Math.floor(vbY / cellSize);
   const rowEnd = Math.max(rowStart + 1, Math.ceil((vbY + vH) / cellSize));
 
-  // Negative space
-  if (vbX < 0) html += `<rect x="${vbX}" y="${vbY}" width="${-vbX}" height="${vH}" fill="#010808"/>`;
-  if (vbY < 0) html += `<rect x="${vbX}" y="${vbY}" width="${vW}" height="${-vbY}" fill="#010808"/>`;
-
-  const gridTop = Math.max(0, vbY);
+  const gridTop = vbY;
   const gridBot = vbY + vH;
-  const gridLeft = Math.max(0, vbX);
+  const gridLeft = vbX;
   const gridRight = vbX + vW;
 
   for (let c = colStart; c <= colEnd; c++) {
