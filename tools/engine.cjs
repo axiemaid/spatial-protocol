@@ -400,7 +400,8 @@ function getState() {
   return state.sort((a, b) => (b.anchor ? 1 : 0) - (a.anchor ? 1 : 0) || a.id - b.id);
 }
 
-const HTML = fs.readFileSync(path.join(__dirname, 'dashboard.html'), 'utf8');
+const DASHBOARD_PATH = path.join(__dirname, 'dashboard.html');
+const getHTML = () => fs.readFileSync(DASHBOARD_PATH, 'utf8');
 const _UNUSED = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>SP1 Mesh</title>
 <style>
@@ -585,7 +586,7 @@ function startWeb() {
       res.end(JSON.stringify(getState()));
     } else {
       res.writeHead(200, { 'Content-Type': 'text/html' });
-      res.end(HTML);
+      res.end(getHTML());
     }
   });
   server.listen(WEB_PORT, () => console.log(`  Web: http://localhost:${WEB_PORT}`));
